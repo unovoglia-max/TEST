@@ -1,0 +1,124 @@
+# Checks every push on machines of GitHub: the unit tests and the reproducible build on Linux,
+# Windows and macOS; the installer on real Windows (install, repair, upgrade, removal, a user
+# without administrator rights, Microsoft Defender); the program in Edge, Firefox and WebKit.
+# It needs no secrets and gets a read-only token. Each step writes what it found as an annotation
+# of the run. To stop these checks, delete this file.
+name: verify
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # the browser driver the tools were written against; it is not a dependency of the program
+  PLAYWRIGHT: playwright@1.63.0
+  UNIT_TESTS: node --test --test-reporter=tap tests/*.test.mjs
+
+jobs:
+  linux:
+    name: Linux (unit tests, rebuild of the installer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Tools that build the installer
+        run: sudo apt-get update -q && sudo apt-get install -y -q wixl msitools
+      - run: npm ci
+      - name: Unit tests (they rebuild dist/ and compare it byte for byte)
+        run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
+
+  windows:
+    name: ${{ matrix.os }} (installer, Defender, Edge)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci && npm install --no-save "$PLAYWRIGHT"
+      - name: Unit tests
+        run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
+      - name: Install, repair, upgrade, remove
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "MSI install check" "node tools/msi_install_check.mjs --verbose --annotate --leave-installed"
+      - name: The shortcuts, read and opened by Windows
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Desktop shortcut" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check Shortcut"
+      - name: The installed program in Edge
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Installed program in Edge" "node tools/webkit_check.mjs --installed --engine chromium --channel msedge --annotate"
+      - name: Removal
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "MSI removal" "node tools/msi_install_check.mjs --remove-only --annotate"
+      - name: Install and remove as a user without administrator rights
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Standard user" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check StandardUser"
+      - name: Microsoft Defender
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Microsoft Defender scan" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check Defender"
+
+  windows-browsers:
+    name: Windows (every function in Edge, Firefox)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci && npm install --no-save "$PLAYWRIGHT" && npx playwright install firefox
+      - name: Every function of the page in Edge
+        run: node tools/ci_step.mjs "Browser check in Edge" "node tools/browser_check.mjs --channel msedge --annotate"
+      - name: Random operation in Edge
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Random operation in Edge" "node tools/browser_monkey.mjs --channel msedge --seed 31 --steps 200 --annotate"
+      - name: Step by step in Firefox
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Step check in Firefox" "node tools/webkit_check.mjs --engine firefox --annotate"
+
+  macos:
+    name: macOS (unit tests, WebKit)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci && npm install --no-save "$PLAYWRIGHT" && npx playwright install webkit
+      - name: Unit tests
+        run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
+      - name: Step by step in WebKit
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Step check in WebKit" "node tools/webkit_check.mjs --engine webkit --annotate"
