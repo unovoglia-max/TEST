@@ -7,7 +7,7 @@ import { plateFromRecord } from '../js/core/geometry.js';
 import { defaultState, restoreState, getPath, setPath, plateStateFromRecord } from '../js/ui/state.js';
 import { buildCase, liquidFrom } from '../js/ui/case.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles, fewestPlates, SpecError } from '../js/core/design.js';
-import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs } from '../js/ui/results.js';
+import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs, angleTable, angleKey } from '../js/ui/results.js';
 import { niceTicks, wholeTicks, valueAxis } from '../js/ui/charts.js';
 import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed, convertKept, CAPACITY_UNITS } from '../js/ui/units.js';
 
@@ -225,8 +225,9 @@ test('the chevron-angle comparison of the worked examples: rows, finding and cha
           assert.ok(!BAD.test(JSON.stringify(tip)), `${tag} ${name}: tooltip ${i}`);
         }
         assert.ok(!BAD.test(JSON.stringify(sp.hRefs ?? [])));
-        // the example angle is H 65°, at the right end: the reference lines are named at the left
-        assert.equal(sp.refSide ?? 'left', 'left', `${tag} ${name}`);
+        // the example angle is H 65°, at the right end: a chart with reference lines names them at the left
+        if (sp.hRefs) assert.equal(sp.refSide, 'left', `${tag} ${name}`);
+        else assert.ok(name === 'main' && mode === 'design' && !('refSide' in sp), `${tag} ${name}: only the plate-count chart has no reference line`);
       }
       // a design plots the angles that have a solution, a rating every angle that could be calculated
       const plotted = rows.filter((r) => (mode === 'design' ? r.found : r.feasible)).length;
@@ -274,6 +275,22 @@ test('the finding of an angle comparison names the angles in words', () => {
   assert.equal(angleFinding(rating(65), rows(Array(9).fill(24), angles)), '24매로는 비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.');
   assert.deepEqual(fewestPlates(all), all, 'in a rating every angle that meets the case has the same plate count');
 
+  // a range is named only where the angles in it lie as close as those of the comparison: an angle typed in far outside stands by itself
+  const upper = (extra) => [...rows(Array(9).fill(24), [30, 35, 40, 45, 47.5, 50, 55]), row(extra, 24)];
+  assert.equal(angleFinding(rating(80), upper(80)), '24매로 요구 조건을 만족하는 각은 60°, H 65°, 80°입니다.');
+  assert.equal(angleFinding(rating(70), upper(70)), '24매로 요구 조건을 만족하는 각은 60°~70°입니다.');
+  assert.equal(angleFinding(rating(70.5), upper(70.5)), '24매로 요구 조건을 만족하는 각은 60°, H 65°, 70.5°입니다.');
+  const lower = [row(20, 24), ...rows(Array(9).fill(24), [45, 47.5, 50, 55, 60, 65])];
+  assert.equal(angleFinding(rating(20), lower), '24매로 요구 조건을 만족하는 각은 20°, L 30°~40°입니다.');
+  const between = [...rows(Array(9).fill(24), [30, 35, 55, 60, 65]), row(46, 24)].sort((a, b) => a.beta - b.beta);
+  assert.equal(angleFinding(rating(46), between), '24매로 요구 조건을 만족하는 각은 40°~50°입니다.');
+  const far = [...rows([20, 18, 16, 14, 14, 12, 10, 10, 10]), row(80, 10)];
+  assert.equal(angleFinding(design(80), far), '판 수가 가장 적은 각은 현재 각 80°를 포함한 55°~H 65°, 80°입니다(10매).');
+  // a rating whose own angle did not converge is not said to fail the case
+  const stuck = rows(Array(9).fill(24), [65]);
+  stuck[8].limiting = 'convergence';
+  assert.equal(angleFinding(rating(65), stuck), '24매로 요구 조건을 만족하는 각은 L 30°~60°입니다. 현재 각 H 65°는 반복 계산이 수렴하지 않아 판정하지 못했습니다.');
+
   // the reference lines of the charts are named away from the marked angle
   assert.equal(angleSpecs(rating(30), all).main.refSide, 'right');
   assert.equal(angleSpecs(rating(47.5), all).dp.refSide, 'right');
@@ -287,6 +304,42 @@ test('the finding of an angle comparison names the angles in words', () => {
   // nothing to plot: the charts say so instead
   const none = angleSpecs(design(65), rows(Array(9).fill(140), angles));
   assert.ok(none.main.series[0].points.every((p) => p === null) && none.main.empty.length > 5 && none.dp.empty === none.main.empty);
+});
+
+test('the table of an angle comparison: cells, marks and verdicts, written out', () => {
+  const row = (beta, over = {}) => ({ beta, N: 20, found: true, feasible: true, margin: 0.123, area: 2.346, dpHot: 12340, dpCold: 5670, U: 2345.6, limiting: null, ...over });
+  const rows = [
+    row(30, { N: 24, found: false, limiting: 'thermal', margin: -0.05 }),
+    row(47.5, { N: 18 }),
+    row(52, { N: 18, margin: 0.2 }),
+    row(60, { found: false, limiting: 'pressure-drop' }),
+    row(65, { found: false, feasible: false, N: null, limiting: 'pinch' }),
+  ];
+  const numbers = ['12.3', '5.7', '2,346'];
+  const design = angleTable({ mode: 'design', beta: 52 }, rows);
+  assert.deepEqual(design.head, ['쉐브론 각', '판 수', '전열면적 m²', '여유율 %', '고온측 kPa', '저온측 kPa', 'U W/m²K', '판정']);
+  assert.deepEqual(design.rows, [
+    { key: '30', name: 'L 30°', current: false, dim: true, cells: ['24', '2.35', '−5.0', ...numbers], verdict: '면적 부족', best: false },
+    { key: '47.5', name: 'M 47.5°', current: false, dim: false, cells: ['18', '2.35', '+12.3', ...numbers], verdict: '최소 판 수', best: true },
+    { key: '52', name: '52°', current: true, dim: false, cells: ['18', '2.35', '+20.0', ...numbers], verdict: '최소 판 수', best: true },
+    { key: '60', name: '60°', current: false, dim: true, cells: ['20', '2.35', '+12.3', ...numbers], verdict: '압력강하 초과', best: false },
+    { key: '65', name: 'H 65°', current: false, dim: true, cells: Array(6).fill('–'), verdict: '온도 조건 불가', best: false },
+  ]);
+  // while angles are still being calculated no row is called the best
+  assert.deepEqual(angleTable({ mode: 'design', beta: 52 }, rows.slice(0, 3), 2).rows.map((r) => [r.verdict, r.best]), [['면적 부족', false], ['가능', false], ['가능', false]]);
+  // a rating has no plate count and no area of its own, and an angle either meets the case or says why not
+  const rating = angleTable({ mode: 'rating', beta: 47.5, N: 20 }, rows);
+  assert.deepEqual(rating.head, ['쉐브론 각', '여유율 %', '고온측 kPa', '저온측 kPa', 'U W/m²K', '판정']);
+  assert.deepEqual(rating.rows.map((r) => [r.key, r.current, r.dim, r.cells[0], r.verdict, r.best]), [
+    ['30', false, true, '−5.0', '면적 부족', false],
+    ['47.5', true, false, '+12.3', '충족', false],
+    ['52', false, false, '+20.0', '충족', false],
+    ['60', false, true, '+12.3', '압력강하 초과', false],
+    ['65', false, true, '–', '온도 조건 불가', false],
+  ]);
+  assert.ok(rating.rows.every((r) => r.cells.length === 4));
+  // the key of a row is the angle as the page stores it
+  assert.deepEqual([30, 47.5, 52.25, 65].map(angleKey), ['30', '47.5', '52.25', '65']);
 });
 
 test('an axis that counts plates has ticks at whole numbers only', () => {

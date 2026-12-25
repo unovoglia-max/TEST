@@ -26,10 +26,21 @@ window.__t = {
     throw new Error('no row ' + key + ' in ' + table);
   },
   pick: function (table, key) { this.row(table, key).click(); },
-  press: function (table, key, k) {
-    var row = this.row(table, key);
-    row.focus();
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  // Enter or Space on the button of a row: the engine turns the key into a click on the button.
+  // A script cannot make the engine do that, so the click is sent to the button itself; real key
+  // presses are checked where a driver can make them (browser_check.mjs, webkit_check.mjs).
+  press: function (table, key) {
+    var button = this.row(table, key).querySelector('th button');
+    if (!button) throw new Error('row ' + key + ' of ' + table + ' has no button');
+    button.focus();
+    button.click();
+  },
+  // where the keyboard focus is: the key of a row if it is on the button of one
+  focus: function () {
+    var a = document.activeElement;
+    if (!a) return null;
+    var row = a.closest ? a.closest('tr[data-key]') : null;
+    return row && a.tagName === 'BUTTON' ? row.dataset.key : (a.id || a.tagName);
   },
   click: function (id) { document.getElementById(id).click(); },
   select: function (id, value) {
@@ -60,7 +71,7 @@ window.__t = {
       hero: (q('#hero-value').textContent.trim() + ' ' + q('#hero-unit').textContent.trim()).trim(),
       status: q('#status-text').textContent,
       angle: this.angle ? this.angle() : null,
-      focus: document.activeElement ? (document.activeElement.dataset.key || document.activeElement.id || document.activeElement.tagName) : null,
+      focus: this.focus(),
       bad: bad ? bad[0] : null,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       errors: window.__errors.splice(0)

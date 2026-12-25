@@ -6,14 +6,17 @@
 #   -Check Shortcut       the shortcuts of an installed copy, read by the Windows shell; the desktop
 #                         shortcut is opened once
 #   -Check StandardUser   install and remove as a new local user who is not an administrator (an
-#                         administrator has to run this, to create that user; the user is removed again)
+#                         administrator has to run this, to create that user; the user is removed again).
+#                         With -Hangul the user gets a Korean name, so that the profile folder, and with
+#                         it every path of the installation, has letters outside ASCII.
 #   -Check Defender       scan the files of dist/ with Microsoft Defender
 #
 # The outcome is printed as GitHub workflow commands (::notice / ::error). Exit code 1 if a check failed.
 # Settings of the machine are changed only on a CI runner (GITHUB_ACTIONS=true), which is thrown away.
 param(
   [Parameter(Mandatory)][ValidateSet('Shortcut', 'StandardUser', 'Defender')][string]$Check,
-  [string]$Msi
+  [string]$Msi,
+  [switch]$Hangul
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,15 +76,39 @@ function Test-Shortcut {
 function Test-StandardUser {
   $title = 'Standard user'
   $name = 'bphe-check'
+  # three Korean syllables, written as code points so that this file stays ASCII
+  if ($Hangul) { $title = 'Standard user with a Korean name'; $name = -join ([char]0xD64D, [char]0xAE38, [char]0xB3D9) }
   $work = Join-Path $env:PUBLIC 'bphe-check'
   $alphabet = [char[]]'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
   $password = (-join (1..24 | ForEach-Object { $alphabet | Get-Random })) + '!aB3'
   $secure = ConvertTo-SecureString $password -AsPlainText -Force
   $sid = $null
+  $policyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+  $policyBefore = $null
+  $policyChanged = $false
+  $policyNote = ''
   try {
+    # Windows Server, unlike Windows 10 and 11, lets only administrators install packages that no
+    # administrator has approved (policy DisableMSI, by default 1 on servers: error 1625). The runners
+    # are servers, so the check sets the policy to what a desktop edition has; only on a CI runner.
+    $os = Get-CimInstance Win32_OperatingSystem
+    $isServer = $os.ProductType -ne 1
+    $edition = "$($os.Caption) $($os.Version)"
+    $policyBefore = (Get-ItemProperty $policyKey -Name DisableMSI -ErrorAction SilentlyContinue).DisableMSI
+    if ($isServer -and $policyBefore -ne 0) {
+      if (-not $onRunner) { Fail $title "$edition is a server edition: it refuses packages to users who are not administrators unless the policy DisableMSI is 0. This check changes that only on a CI runner."; return }
+      New-Item -Path $policyKey -Force | Out-Null
+      Set-ItemProperty -Path $policyKey -Name DisableMSI -Value 0 -Type DWord
+      $policyChanged = $true
+      # the installer service starts again when it is next needed, and then reads the policy anew
+      try { Stop-Service msiserver -Force -ErrorAction SilentlyContinue } catch { }
+      $policyNote = " $edition is a server edition, which by default refuses packages to users who are not administrators (error 1625); for this check its policy DisableMSI was set to 0, the behaviour of Windows 10 and 11."
+    } elseif ($isServer) { $policyNote = " $edition is a server edition whose policy DisableMSI was 0 already." }
+    else { $policyNote = " $edition is a desktop edition: no policy was changed." }
+
     if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
     New-LocalUser -Name $name -Password $secure -AccountNeverExpires -PasswordNeverExpires -Description 'temporary user of an installer check' | Out-Null
-    $sid = ([System.Security.Principal.NTAccount]"$env:COMPUTERNAME\$name").Translate([System.Security.Principal.SecurityIdentifier]).Value
+    $sid = (Get-LocalUser -Name $name).SID.Value
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
     # a new local user belongs to no group but the one just given: say so if this machine does it differently
     $isAdmin = $false
@@ -101,40 +128,71 @@ function Test-StandardUser {
       if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { }; return 'did not end within five minutes' }
       return $p.ExitCode
     }
+    # where Windows Installer keeps the product: under the user's identifier for one user, under S-1-5-18 for the machine
+    $recorded = {
+      param([string]$owner)
+      $found = $false
+      $products = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\$owner\Products"
+      foreach ($k in @(Get-ChildItem $products -ErrorAction SilentlyContinue)) {
+        $p = Get-ItemProperty -LiteralPath (Join-Path $k.PSPath 'InstallProperties') -ErrorAction SilentlyContinue
+        if ($p -and $p.DisplayName -eq $folderName) { $found = $true }
+      }
+      return $found
+    }
 
     $installLog = Join-Path $work 'install.log'
     $code = & $runAs "/i `"$package`" /qn /norestart /l*v `"$installLog`""
     $profilePath = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue).ProfileImagePath
     $logLines = @()
-    if (Test-Path $installLog) { $logLines = @(Get-Content $installLog | Where-Object { $_ -match 'privileges|MSI_LUA|ALLUSERS|elevat|Return value 3' } | Select-Object -First 8) }
-    if ($code -ne 0) { Fail $title "msiexec /i as a standard user ended with $code.`n$($logLines -join "`n")"; return }
+    if (Test-Path $installLog) { $logLines = @(Get-Content $installLog | Where-Object { $_ -match 'privileges|MSI_LUA|ALLUSERS|elevat|Return value 3|Rejecting|polic|1625|forbidden' } | Select-Object -First 10) }
+    if ($code -ne 0) { Fail $title "msiexec /i as a standard user ended with $code.$policyNote`n$($logLines -join "`n")"; return }
     if (-not $profilePath) { Fail $title 'the profile of the test user was not found'; return }
+    if ($Hangul -and $profilePath -notmatch '[^\x00-\x7f]') { Fail $title "the profile folder of the user has no letter outside ASCII ($profilePath): the check would say nothing about such paths"; return }
 
     $folder = Join-Path $profilePath "AppData\Local\Programs\$folderName"
-    $expected = @(
-      (Join-Path $folder $program), (Join-Path $folder 'README.txt'),
+    $target = Join-Path $folder $program
+    $links = @(
       (Join-Path $profilePath "Desktop\$folderName.lnk"),
       (Join-Path $profilePath "AppData\Roaming\Microsoft\Windows\Start Menu\Programs\$folderName.lnk")
     )
+    $expected = @($target, (Join-Path $folder 'README.txt')) + $links
     $missing = @($expected | Where-Object { -not (Test-Path -LiteralPath $_) })
     if ($missing.Count) { Fail $title "installed with exit code 0, but these are missing: $($missing -join '; ')"; return }
-    $same = (Get-FileHash -LiteralPath (Join-Path $folder $program) -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $dist 'bphe-designer.html') -Algorithm SHA256).Hash
+    $same = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $dist 'bphe-designer.html') -Algorithm SHA256).Hash
     if (-not $same) { Fail $title 'the installed program is not the file of dist/'; return }
-    $machineWide = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') |
-      ForEach-Object { Get-ChildItem $_ -ErrorAction SilentlyContinue } |
-      Where-Object { ($_ | Get-ItemProperty -ErrorAction SilentlyContinue).DisplayName -eq $folderName }
-    if ($machineWide) { Fail $title 'the product is registered for the whole machine'; return }
+    # the shortcuts, as the Windows shell reads them: they must lead to the program in that user's profile
+    $shell = New-Object -ComObject WScript.Shell
+    $wrong = @()
+    foreach ($path in $links) {
+      $s = $shell.CreateShortcut($path)
+      if ($s.TargetPath -ne $target) { $wrong += "$path points to '$($s.TargetPath)'" }
+      if ($s.Arguments) { $wrong += "$path has arguments" }
+      if ($s.WorkingDirectory.TrimEnd('\') -ne $folder) { $wrong += "$path starts in '$($s.WorkingDirectory)'" }
+    }
+    if ($wrong.Count) { Fail $title "the shortcuts do not lead to $target`: $($wrong -join '; ')"; return }
+    $forUser = & $recorded $sid
+    $forMachine = & $recorded 'S-1-5-18'
+    if ($forMachine -or -not $forUser) { Fail $title "Windows Installer keeps the product for the machine: $forMachine, for the user: $forUser (expected: not for the machine, for the user)"; return }
 
     $removeLog = Join-Path $work 'remove.log'
     $code = & $runAs "/x `"$package`" /qn /norestart /l*v `"$removeLog`""
     if ($code -ne 0) { Fail $title "msiexec /x as a standard user ended with $code"; return }
     $left = @($expected | Where-Object { Test-Path -LiteralPath $_ })
     if ($left.Count -or (Test-Path -LiteralPath $folder)) { Fail $title "after removal these are still there: $(($left + $folder) -join '; ')"; return }
-    Note $title "A new local user who is not an administrator installed the package without a prompt (exit code 0): the program (same bytes as dist/), the read-me and both shortcuts were in that user's profile and nothing was registered for the machine; removal by the same user left nothing. Log: $($logLines -join ' | ')"
+    if (& $recorded $sid) { Fail $title 'after removal Windows Installer still keeps the product for the user'; return }
+    $where = 'a profile folder with a plain name'
+    if ($Hangul) { $where = "a profile folder whose name has $(@($profilePath.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count) Korean letters" }
+    Note $title "A new local user who is not an administrator ($where) installed the package without a prompt (exit code 0): the program (same bytes as dist/), the read-me and both shortcuts were in that user's profile, the shortcuts, read by the Windows shell, led to the program there, and Windows Installer kept the product for that user and not for the machine; removal as the same user (exit code 0) left nothing.$policyNote"
   } finally {
     try { if ($sid) { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue } } catch { }
     try { Remove-LocalUser -Name $name -ErrorAction SilentlyContinue } catch { }
     try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    if ($policyChanged) {
+      try {
+        if ($null -eq $policyBefore) { Remove-ItemProperty -Path $policyKey -Name DisableMSI -ErrorAction SilentlyContinue }
+        else { Set-ItemProperty -Path $policyKey -Name DisableMSI -Value $policyBefore -Type DWord }
+      } catch { }
+    }
   }
 }
 
@@ -142,8 +200,8 @@ function Test-StandardUser {
 function Test-Defender {
   $title = 'Microsoft Defender scan'
   $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
-  if (-not (Test-Path $scanner) -or -not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) { Note $title 'Microsoft Defender is not on this machine: nothing was scanned.'; return }
-  try { $status = Get-MpComputerStatus } catch { Note $title "Microsoft Defender does not answer ($($_.Exception.Message)): nothing was scanned."; return }
+  if (-not (Test-Path $scanner) -or -not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) { Note $title 'NOT RUN: Microsoft Defender is not on this machine, so nothing was scanned.'; return }
+  $status = $null
   $prepared = @()
   if ($onRunner) {
     # The runner image switches Defender off: its service is stopped, the drives are excluded and archives
@@ -165,11 +223,26 @@ function Test-Defender {
       $prepared += "exclusions removed ($($excluded.Count)), archives and scripts are scanned"
     } catch { $prepared += "settings not changed: $($_.Exception.Message)" }
     try { Update-MpSignature -ErrorAction Stop; $prepared += 'definitions updated' } catch { $prepared += "definitions not updated: $($_.Exception.Message)" }
-    try { $status = Get-MpComputerStatus } catch { }
+  }
+  # the engine needs a moment after its service started
+  $statusError = ''
+  foreach ($i in 1..12) {
+    try { $status = Get-MpComputerStatus -ErrorAction Stop; $statusError = '' } catch { $status = $null; $statusError = $_.Exception.Message }
+    if ($status -and "$($status.AMEngineVersion)" -notmatch '^0\.0\.0') { break }
+    if (-not $onRunner) { break }
+    Start-Sleep -Seconds 10
+  }
+  if (-not $status) {
+    $switchedOff = ''
+    try { $switchedOff = "; policy DisableAntiSpyware: $((Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' -ErrorAction SilentlyContinue).DisableAntiSpyware)" } catch { }
+    Note $title "NOT RUN: Microsoft Defender does not answer on this machine ($statusError), so nothing was scanned ($($prepared -join '; ')$switchedOff)."
+    return
   }
   # what one run of the scanner says: 'threat', 'clean', or 'not run' with the reason
   $scan = {
     param([string]$path)
+    # Windows PowerShell turns what a program writes to its error stream into errors; they must not end the check
+    $ErrorActionPreference = 'Continue'
     $text = (& $scanner -Scan -ScanType 3 -File $path -DisableRemediation 2>&1 | ForEach-Object { "$_" }) -join ' '
     $verdict = 'not run'
     if ($text -match 'found no threats') { $verdict = 'clean' }

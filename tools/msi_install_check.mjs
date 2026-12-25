@@ -13,7 +13,7 @@
 // tools/build_msi.mjs). --annotate prints the outcome as GitHub workflow commands as well.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ROOT } from '../tests/helpers.mjs';
@@ -136,7 +136,7 @@ async function main() {
       if (!existsSync(log)) return 'no log';
       const raw = readFileSync(log);
       const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString('utf16le') : raw.toString('latin1');
-      return text.split(/\r?\n/).filter((l) => /error|return value 3|1603|1638|launch condition|WIX_/i.test(l)).slice(-6).join(' | ').slice(0, 900);
+      return text.split(/\r?\n/).filter((l) => /error|return value 3|1603|1612|1638|launch condition|current user only|source|WIX_/i.test(l)).slice(-6).join(' | ').slice(0, 900);
     };
     // outside Windows only the low eight bits of the installer's result come through (1603 arrives as 67)
     const ended = (code, expected) => code === (machine.windows ? expected : expected & 0xff);
@@ -178,7 +178,12 @@ async function main() {
           check(`${what}: shortcut in the ${where} is readable`, false, e.message);
           continue;
         }
-        check(`${what}: the ${where} shortcut opens the program`, lnk.target !== null && lower(lnk.target) === lower(`${dirWin}\\${INSTALLED_HTML}`), JSON.stringify(lnk));
+        // a shortcut that gives its target only in the code page of the machine (a user folder with letters outside ASCII)
+        // is judged by the file name at the end of the target and by its working folder, which is Unicode text
+        const whole = lnk.target !== null;
+        if (!whole && !notes.some((n) => /code page of the machine/.test(n))) notes.push('a shortcut gives its target only in the code page of the machine: its file name and its working folder were compared, not the whole path');
+        const opens = whole ? lower(lnk.target) === lower(`${dirWin}\\${INSTALLED_HTML}`) : lnk.targetName === INSTALLED_HTML && lnk.workingDir !== null && lower(lnk.workingDir) === lower(dirWin);
+        check(`${what}: the ${where} shortcut opens the program`, opens, JSON.stringify(lnk));
         check(`${what}: the ${where} shortcut has no arguments and starts in the folder`, !lnk.arguments && lnk.workingDir !== null && lower(lnk.workingDir) === lower(dirWin), JSON.stringify(lnk));
         const iconPath = lnk.icon && machine.toHost(lnk.icon);
         check(`${what}: the ${where} shortcut shows the program's icon`, !!iconPath && existsSync(iconPath) && readFileSync(iconPath).equals(icon), `${lnk.icon}`);
@@ -288,6 +293,36 @@ async function main() {
       present('after the refused install', other.newer, [current]);
       remove('remove the newer version', other.newer.productCode, all);
     }
+
+    // 8 — started for all users: the package is laid out for one user and says no, before anything is written
+    console.log('8 for all users: refused');
+    const forAll = install('for all users', current, 1603, ['ALLUSERS=1', '/qn', '/norestart']);
+    // Windows writes the sentence of the condition into the log; Wine only that it stopped at the conditions
+    const refusal = readLog(forAll.log);
+    const wrote = /Action start [\d:]+: (InstallInitialize|InstallFiles|WriteRegistryValues|CreateShortcuts)\./.test(refusal);
+    check('for all users: stopped by the condition of the package, before anything was written', (/installs for the current user only/i.test(refusal) || /LaunchConditions/.test(refusal)) && /ALLUSERS = 1/.test(refusal) && !wrote, tail(forAll.log));
+    if (machine.windows) notes.push(`refused for all users: the log ${/installs for the current user only/i.test(refusal) ? 'carries the sentence of the condition' : 'does not carry the sentence of the condition'}`);
+    absent('after the refused installation for all users', all);
+
+    // 9 — the downloaded file is deleted after installing, as people do
+    console.log('9 after the downloaded installer was deleted');
+    const download = join(work, 'download');
+    mkdirSync(download);
+    const copy = { ...current, path: join(download, 'downloaded.msi') };
+    copyFileSync(current.path, copy.path);
+    install('install from a download', copy);
+    rmSync(download, { recursive: true, force: true });
+    present('after the download was deleted', current);
+    if (machine.windows) {
+      // What a repair does without the file it was installed from is not known in advance (it depends on
+      // what Windows kept of the package): it is tried and reported, and only a half-repaired state fails.
+      unlinkSync(join(dir, INSTALLED_HTML));
+      const again = msiexec(['/fomus', current.productCode, '/qn', '/norestart']);
+      const back = existsSync(join(dir, INSTALLED_HTML)) && readFileSync(join(dir, INSTALLED_HTML)).equals(current.files.get(INSTALLED_HTML));
+      notes.push(`repair after the downloaded installer was deleted: msiexec ended with ${again.code}; the deleted program file ${back ? 'was put back' : 'was not put back'}${back ? '' : ` (${tail(again.log)})`}`);
+      check('repair without the download: either it works, or it says that it did not', (again.code === 0) === back, `ended with ${again.code}, program file ${back ? 'there' : 'missing'}`);
+    }
+    remove('removal after the download was deleted', current.productCode, all);
 
     // 7 — the way a double click runs it: no option at all (the installer shows only its own progress window).
     //     First over an older version, where the search for that version runs in the other half of the installer.

@@ -13,14 +13,14 @@
 // Exit code 1 when a check fails.
 
 import { createRequire } from 'node:module';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { defaultState, STORAGE_KEY } from '../js/ui/state.js';
 import { VERSION } from '../js/ui/version.js';
-import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, anglesVersusSources, stickingOut, launchOptions, annotate } from './page_lib.mjs';
+import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, anglesVersusSources, stickingOut, launchOptions, annotate, rowInputChecks, spaceDidNotScroll } from './page_lib.mjs';
 import { ANGLE_SWEEP } from '../js/core/design.js';
 
 let chromium;
@@ -967,6 +967,14 @@ if (wanted('P')) {
   const toastText = (page) => page.evaluate(() => (document.querySelector('#toast').hidden ? null : document.querySelector('#toast').textContent));
   const heroN = (page) => page.evaluate(() => document.querySelector('#hero-value').textContent.trim());
   const row = (page, key) => page.locator(`#angle-table tbody tr[data-key="${key}"]`);
+  const rowButton = (page, key, table = 'angle-table') => page.locator(`#${table} tbody tr[data-key="${key}"] th button`);
+  // the key of the row whose button has the keyboard focus, else what has it
+  const focusOn = (page) =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      const tr = a?.closest?.('tr[data-key]');
+      return tr && a.tagName === 'BUTTON' ? tr.dataset.key : (a?.id || a?.tagName || null);
+    });
 
   // 1. every duty and mode: shown for design and rating, the same rows, sentence and charts as the sources
   {
@@ -1020,7 +1028,7 @@ if (wanted('P')) {
     await ctx.close();
   }
 
-  // 2. a row is a button: click, Enter and Space apply its angle
+  // 2. a row has a button: a click anywhere in the row, Enter and Space on the button apply its angle
   {
     const { ctx, page } = await open();
     await seg(page, 'duty-liquid');
@@ -1042,29 +1050,35 @@ if (wanted('P')) {
     check('click on 45°: nine rows, 45° marked', rowKeys(res) === sweep && res.shown.rows.find((r) => r.current)?.key === '45', rowKeys(res));
     check('click on 45°: the message names the angle', (await toastText(page)) === '쉐브론 각 45°를 적용했습니다.', await toastText(page));
     await compare(page, 'after picking 45°');
-    // keyboard: Enter on a focused row; the focus is on that row again once the table is rebuilt
-    await row(page, '60').focus();
+    // keyboard: Enter on the button of a row; the row stays the element it was, so the focus stays on it
+    await rowButton(page, '60').focus();
     await page.keyboard.press('Enter');
     await angles(page, 'after Enter on 60°');
     check('Enter on 60°: applied', (await page.locator('#f-beta').inputValue()) === '60' && (await heroN(page)) === want['60'], await page.locator('#f-beta').inputValue());
-    check('Enter on 60°: the focus is back on the 60° row', (await page.evaluate(() => document.activeElement?.dataset?.key ?? document.activeElement?.tagName)) === '60', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    check('Enter on 60°: the focus is still on the 60° row', (await focusOn(page)) === '60', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
     // Space on the next row down (Tab moves there), without scrolling the page
     await page.keyboard.press('Tab');
-    const before = await page.evaluate(() => window.scrollY);
-    check('Tab moves to the next row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === '65');
+    const where = () => page.evaluate(() => ({ y: window.scrollY, at: window.scrollY + document.activeElement.getBoundingClientRect().top }));
+    const before = await where();
+    check('Tab moves to the next row', (await focusOn(page)) === '65', await focusOn(page));
     await page.keyboard.press(' ');
     await angles(page, 'after Space on H 65°');
     check('Space on H 65°: applied as the H preset', (await page.locator('#beta-H').isChecked()) && (await page.locator('#beta-custom-row').isHidden()) && (await heroN(page)) === want['65']);
-    check('Space on a row does not scroll the page', Math.abs((await page.evaluate(() => window.scrollY)) - before) < 2, `${before} -> ${await page.evaluate(() => window.scrollY)}`);
-    check('Space on H 65°: the focus is back on that row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === '65');
-    // the plate table next to it keeps working, and its focus is its own
-    await page.locator('#compare-table tbody tr[data-key="G4-700"]').focus();
+    check('Space on a row does not scroll the page', spaceDidNotScroll(before, await where()), JSON.stringify([before, await where()]));
+    check('Space on H 65°: the focus is still on that row', (await focusOn(page)) === '65', await focusOn(page));
+    // every row is one stop for the Tab key and nothing else in the tables is one; Tab from the last row leaves the table
+    const stops = await page.evaluate(() => ['angle-table', 'compare-table'].map((id) => [...document.querySelectorAll(`#${id} button, #${id} a, #${id} input, #${id} [tabindex]`)].map((e) => `${e.tagName}${e.tabIndex}`).join(' ')));
+    check('the Tab stops of the two tables are the buttons of their rows', stops[0] === Array(9).fill('BUTTON0').join(' ') && stops[1] === Array(plates.plates.length).fill('BUTTON0').join(' '), stops.join(' | '));
+    await page.keyboard.press('Tab');
+    check('Tab from the last angle row leaves the table', await page.evaluate(() => !document.activeElement.closest('#angle-table') && document.activeElement !== document.body), await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    // the plate table next to it works the same way, and its focus is its own
+    await rowButton(page, 'G4-700', 'compare-table').focus();
     await page.keyboard.press('Enter');
     await angles(page, 'after picking a plate');
     check('Enter on a plate row applies the plate', (await page.locator('#f-plate-id').inputValue()) === 'G4-700');
-    check('the focus is back on the plate row, not on an angle row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === 'G4-700', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    check('the focus is still on the plate row, not on an angle row', (await page.evaluate(() => `${document.activeElement?.closest('table')?.id} ${document.activeElement?.closest('tr')?.dataset.key}`)) === 'compare-table G4-700', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
     await compare(page, 'after picking a plate by keyboard');
-    // typing elsewhere afterwards is not disturbed by the table being rebuilt
+    // typing elsewhere afterwards is not disturbed by the tables being calculated anew
     await page.locator('#f-cases-liquid-hot-Tin').focus();
     await page.keyboard.press('End');
     await page.keyboard.type('.5');
@@ -1143,7 +1157,7 @@ if (wanted('P')) {
         note: text(card.querySelector('#angle-note')),
         rows: [...card.querySelectorAll('#angle-table tbody tr')].map((tr) => [...tr.children].map(text).join('|')),
         charts: card.querySelectorAll('svg').length,
-        buttons: card.querySelectorAll('[role="button"], [tabindex], [aria-label*="적용"], [data-key]').length,
+        buttons: document.querySelectorAll('#angle-card button, #compare-card button, #angle-card [role="button"], #compare-card [role="button"], table [tabindex], [aria-label*="적용"], [data-key], tr.clickable, tr.stale, [aria-busy]').length,
         hintLeft: /행을 누르면/.test(document.body.textContent),
         busy: /계산 중/.test(document.body.textContent),
         hint: text(card.querySelector('#angle-hint')),
@@ -1202,6 +1216,429 @@ if (wanted('P')) {
     await ctx.close();
   }
   note('용도 3 × 모드 3, 각 프리셋·직접 입력(12°, 52.5°, 75°, 85°), 행 클릭·Enter·Space, 검토 모드, 그래프 키보드 읽기, 저장한 계산서, 화면 폭 4가지');
+}
+
+if (wanted('Q')) {
+  begin('Q', '계산 중에도 그대로 있는 비교표: 실제 키·마우스 입력, 화면 흔들림, 계산 전 행 (독립 검토에서 나온 항목)');
+  // every zero-delay timer of the page takes 120 ms: the comparisons then stay "being calculated" long enough to look at
+  const slow = () => {
+    const real = window.setTimeout;
+    window.setTimeout = (fn, ms, ...rest) => real(fn, ms ? ms : 120, ...rest);
+  };
+  const again = (page) => page.evaluate(() => document.querySelector('#f-margin').dispatchEvent(new Event('input', { bubbles: true })));
+  const busyTable = (page, id) => page.waitForFunction((t) => document.getElementById(t).getAttribute('aria-busy') === 'true', id, { timeout: 15000, polling: 20 }).then(() => true, () => false);
+  // where the three cards are, frame by frame, from now on
+  const watch = (page) =>
+    page.evaluate(() => {
+      const read = () => {
+        const o = {};
+        for (const id of ['scan-card', 'angle-card', 'compare-card']) {
+          const r = document.getElementById(id).getBoundingClientRect();
+          o[`${id} top`] = r.top + window.scrollY;
+          o[`${id} height`] = r.height;
+        }
+        o['page height'] = document.documentElement.scrollHeight;
+        return o;
+      };
+      const first = read();
+      const g = (window.__geo = { min: { ...first }, max: { ...first }, frames: 0, on: true });
+      const tick = () => {
+        if (!g.on) return;
+        const now = read();
+        for (const k of Object.keys(now)) {
+          g.min[k] = Math.min(g.min[k], now[k]);
+          g.max[k] = Math.max(g.max[k], now[k]);
+        }
+        g.frames++;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+  const moved = (page) =>
+    page.evaluate(() => {
+      const g = window.__geo;
+      g.on = false;
+      const spans = Object.keys(g.min).map((k) => [k, Math.round((g.max[k] - g.min[k]) * 10) / 10]);
+      return { frames: g.frames, most: Math.max(...spans.map((x) => x[1])), spans: spans.filter((x) => x[1] > 0.5).map((x) => x.join(' ')).join(', ') };
+    });
+  const tables = (page) =>
+    page.evaluate(() => {
+      const text = (e) => (e ? e.textContent.trim().replace(/\s+/g, ' ') : null);
+      const read = (id) => {
+        const t = document.getElementById(id);
+        return {
+          busy: t.getAttribute('aria-busy'),
+          rows: [...t.tBodies[0].rows].map((tr) => ({
+            key: tr.dataset.key ?? null,
+            stale: tr.classList.contains('stale'),
+            current: tr.classList.contains('current'),
+            name: text(tr.querySelector('th button')),
+            numbers: [...tr.querySelectorAll('td')].slice(0, -1).map(text),
+            verdict: text(tr.lastElementChild),
+            best: !!tr.querySelector('.tag.best'),
+          })),
+        };
+      };
+      const chart = (s) => ({ svg: !!document.querySelector(`${s} svg`), busy: text(document.querySelector(`${s} p.busy`)), empty: text(document.querySelector(`${s} p.empty`)), pending: document.querySelector(s).classList.contains('pending') });
+      const finding = document.querySelector('#angle-note');
+      return {
+        angle: read('angle-table'),
+        compare: read('compare-table'),
+        note: { text: text(finding), pending: finding.classList.contains('pending'), height: finding.getBoundingClientRect().height },
+        charts: ['#scan-margin', '#scan-dp', '#angle-main', '#angle-dp'].map(chart),
+      };
+    });
+
+  // 1. real key presses and mouse buttons on the rows
+  {
+    const { ctx, page } = await open();
+    for (const r of await rowInputChecks(page)) check(`real input: ${r.what}`, r.ok, r.detail);
+    await compare(page, 'after the checks with real input');
+    await ctx.close();
+  }
+
+  // 2. the same result calculated once more: nothing moves, and while it is going on the cards say so without losing their rows
+  {
+    const { ctx, page } = await open({}, { init: slow });
+    const before = await tables(page);
+    check('settled: no row is waiting and nothing says it is being calculated', before.angle.busy === null && before.compare.busy === null && [...before.angle.rows, ...before.compare.rows].every((r) => !r.stale && r.verdict !== '계산 중') && before.charts.every((c) => c.svg && !c.busy && !c.pending) && !before.note.pending);
+    await page.evaluate(() => {
+      for (const tr of document.querySelectorAll('#angle-table tbody tr, #compare-table tbody tr')) tr.__kept = true;
+    });
+    await watch(page);
+    await again(page);
+    check('the comparison is calculated anew', await busyTable(page, 'angle-table'));
+    await page.waitForFunction(() => document.querySelectorAll('#angle-table tbody tr:not(.stale)').length >= 3, null, { timeout: 20000, polling: 20 });
+    const during = await tables(page);
+    await shot(page.locator('#angle-card'), 'Q-angle-waiting.png');
+    const fresh = during.angle.rows.filter((r) => !r.stale);
+    const waiting = during.angle.rows.filter((r) => r.stale);
+    note(`계산 도중: 각 비교 ${fresh.length}행 계산됨, ${waiting.length}행 대기; 판형 비교 ${during.compare.rows.filter((r) => r.stale).length}행 대기`);
+    check('while it is calculated the angle table has all nine rows, some waiting', during.angle.rows.length === 9 && waiting.length >= 1 && fresh.length >= 3 && during.angle.busy === 'true', JSON.stringify(during.angle.rows.map((r) => [r.key, r.stale])));
+    check('a waiting row says so in its last cell, keeps its name and the numbers it showed, greyed', waiting.every((r) => r.verdict === '계산 중' && !r.best && r.name === before.angle.rows.find((b) => b.key === r.key).name && JSON.stringify(r.numbers) === JSON.stringify(before.angle.rows.find((b) => b.key === r.key).numbers)), JSON.stringify(waiting[0]));
+    check('a row that is calculated shows its numbers again, and none is called the best while others wait', fresh.every((r) => r.verdict !== '계산 중' && !r.best && JSON.stringify(r.numbers) === JSON.stringify(before.angle.rows.find((b) => b.key === r.key).numbers)), JSON.stringify(fresh[0]));
+    check('the plate table waits with all its rows', during.compare.busy === 'true' && during.compare.rows.length === plates.plates.length && during.compare.rows.every((r) => r.stale && r.verdict === '계산 중'), JSON.stringify(during.compare.rows.map((r) => [r.key, r.stale, r.verdict])));
+    check('the row of the present angle and plate stay marked', during.angle.rows.find((r) => r.current)?.key === '65' && during.compare.rows.find((r) => r.current)?.key === 'G3-530');
+    check('the finding of the result before stays, greyed', during.note.pending && during.note.text === before.note.text, JSON.stringify(during.note));
+    check('the charts of the angle comparison stay, greyed, under a short message', during.charts.slice(2).every((c) => c.svg && c.pending && c.busy === '계산 중' && !c.empty), JSON.stringify(during.charts.slice(2)));
+    const opacity = await page.evaluate(() => {
+      const tr = document.querySelector('#angle-table tbody tr.stale');
+      return { cell: getComputedStyle(tr.children[1]).opacity, chart: getComputedStyle(document.querySelector('#angle-main svg')).opacity, note: getComputedStyle(document.querySelector('#angle-note')).opacity };
+    });
+    check('greyed means greyed on screen', Number(opacity.cell) < 0.6 && Number(opacity.chart) < 0.6 && Number(opacity.note) < 0.6, JSON.stringify(opacity));
+    await settled(page);
+    const move = await moved(page);
+    note(`같은 조건을 다시 계산하는 동안 ${move.frames}프레임 관찰: 카드 위치·높이 변화 최대 ${move.most}px`);
+    check('nothing moved while it was calculated: the three cards kept their place and height in every frame', move.frames > 30 && move.most <= 1, `${move.frames} frames; ${move.spans}`);
+    const after = await tables(page);
+    check('afterwards the tables are what they were', JSON.stringify(after) === JSON.stringify(before), JSON.stringify(after).slice(0, 300));
+    check('and their rows are the elements they were', await page.evaluate(() => [...document.querySelectorAll('#angle-table tbody tr, #compare-table tbody tr')].every((tr) => tr.__kept === true)));
+    await compare(page, 'after calculating the same once more');
+    await ctx.close();
+  }
+
+  // 3. design to rating and back: other columns and another chart, but the cards do not shrink and grow again
+  {
+    const { ctx, page } = await open({}, { init: slow });
+    for (const mode of ['rating', 'design']) {
+      await seg(page, `mode-${mode}`);
+      check(`${mode}: the comparison is calculated`, await busyTable(page, 'angle-table'));
+      await watch(page);
+      const during = await tables(page);
+      check(`${mode}: all nine rows are there at once, with their names, waiting for their numbers`, during.angle.rows.length === 9 && during.angle.rows.every((r) => r.name && (r.stale ? r.verdict === '계산 중' : true)) && during.angle.rows.filter((r) => r.stale).length >= 6, JSON.stringify(during.angle.rows.map((r) => [r.name, r.stale, r.numbers.join('')])));
+      check(`${mode}: rows of the other mode do not keep their numbers`, during.angle.rows.filter((r) => r.stale).every((r) => r.numbers.every((x) => x === '')), JSON.stringify(during.angle.rows.find((r) => r.stale)));
+      check(`${mode}: the charts and the finding of the other mode are emptied`, during.charts.slice(2).every((c) => !c.svg && c.empty === '계산 중') && during.note.text === '' && !during.note.pending, JSON.stringify([during.charts.slice(2), during.note]));
+      if (mode === 'rating') await shot(page.locator('#angle-card'), 'Q-angle-other-mode.png');
+      await settled(page);
+      const move = await moved(page);
+      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환 뒤 계산이 끝날 때까지 ${move.frames}프레임: 카드 위치·높이 변화 최대 ${move.most}px (${move.spans || '없음'})`);
+      check(`${mode}: until it is finished the cards move by no more than a few pixels`, move.frames > 30 && move.most <= 8, `${move.frames} frames; ${move.spans}`);
+      await compare(page, `after switching to ${mode}`);
+      const res = await anglesVersusSources(page);
+      check(`${mode}: the angle card equals the sources`, res.problems.length === 0, res.problems.join('\n'));
+    }
+    await ctx.close();
+  }
+
+  // 4. first calculation: the rows are there before their numbers, and can be pressed
+  {
+    const { ctx, page } = await open({}, { init: slow, wait: false });
+    check('first calculation: the angle table is being calculated', await busyTable(page, 'angle-table'));
+    const first = await tables(page);
+    check('first calculation: nine angle rows and every plate row from the start', first.angle.rows.length === 9 && first.compare.rows.length === plates.plates.length && first.compare.rows.every((r) => r.stale && r.name === r.key && r.numbers.every((x) => x === '')), JSON.stringify(first.compare.rows.map((r) => [r.name, r.stale])));
+    await page.locator('#angle-table tbody tr[data-key="45"] td').nth(2).click();
+    const said = await page.evaluate(() => document.querySelector('#toast').textContent);
+    await settled(page);
+    const st = JSON.parse(await storedState(page));
+    check('a row pressed before it has its numbers is applied', st.beta === 45 && st.betaSel === 'custom' && said === '쉐브론 각 45°를 적용했습니다.', `${st.beta} ${said}`);
+    await compare(page, 'after pressing a row that was still waiting');
+    const res = await anglesVersusSources(page);
+    check('the angle card equals the sources afterwards', res.problems.length === 0, res.problems.join('\n'));
+    await ctx.close();
+  }
+
+  // 5. a rating: a plate row pressed while it still shows the numbers of the result before takes the plate count of the new result
+  {
+    const { ctx, page } = await open({}, { init: slow });
+    await seg(page, 'mode-rating');
+    await settled(page);
+    const Q = '#f-cases-evaporator-Q';
+    const q0 = Number(await page.locator(Q).inputValue());
+    const old = (await tables(page)).compare.rows.find((r) => r.key === 'G4-700');
+    await fill(page, Q, q0 * 2);
+    // pressed in the page itself, at the moment the row is seen to be waiting
+    const pressed = await page
+      .waitForFunction(
+        () => {
+          const table = document.querySelector('#compare-table');
+          const tr = table.querySelector('tr[data-key="G4-700"]');
+          if (table.getAttribute('aria-busy') !== 'true' || !tr.classList.contains('stale')) return false;
+          window.__shown = tr.children[1].textContent;
+          tr.children[1].click();
+          return true;
+        },
+        null,
+        { timeout: 15000, polling: 20 },
+      )
+      .then(() => true, () => false);
+    const shown = await page.evaluate(() => window.__shown);
+    await settled(page);
+    const st = JSON.parse(await storedState(page));
+    const now = (await tables(page)).compare.rows.find((r) => r.key === 'G4-700');
+    note(`검토 모드에서 열량을 ${q0} → ${q0 * 2} kW 로 바꾼 직후 G4-700 행을 누름: 행에 남아 있던 판 수 ${shown}매, 적용된 판 수 ${st.N}매, 계산이 끝난 뒤 행의 판 수 ${now?.numbers[0]}매`);
+    check('the row was pressed while it was waiting, showing the count of the result before', pressed && shown === old.numbers[0], `${pressed} ${shown} / ${old.numbers[0]}`);
+    check('the plate is applied with the plate count of the new result, not the one the row still showed', st.plate.id === 'G4-700' && String(st.N) === now?.numbers[0] && now.current && String(st.N) !== shown, `applied ${st.N}, row now ${now?.numbers[0]}, row then ${shown}`);
+    await compare(page, 'after pressing a waiting plate row in a rating');
+    await ctx.close();
+  }
+  note('실제 키 입력(Enter·Space·누르고 있기·Tab), 마우스 단추를 누른 채 재계산, 연속 클릭, 포커스, 재계산·모드 전환 중 카드 위치, 계산 전 행 누르기, 검토 모드에서 대기 중인 판형 행');
+}
+
+// ═════════════════════════════════════════════════════════════
+if (wanted('R')) {
+  begin('R', '계산 도중의 예기치 않은 오류: 어느 카드도 "계산 중"으로 남지 않고, 다음 계산에서 돌아온다 (소스에 오류를 심어 실행)');
+  // The branches that catch an unexpected error cannot be reached from the form: nothing a user
+  // types makes these functions throw. So the page is run from the sources here, under a made-up
+  // address, with four lines added to js/core/design.js that throw when the check asks for it.
+  const ORIGIN = 'https://bphe.test'; // https: the clipboard is offered to a page only in a secure context
+  const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
+  const POINTS = [
+    ['export function solveCase(c) {', "if (globalThis.__fail?.main) throw new Error('심어 둔 오류(계산)');"],
+    ['export function ratePoint(c, prob, N) {', "if (globalThis.__fail?.scan) throw new Error('심어 둔 오류(판 수 스캔)');"],
+    ['export function angleRow(c, beta, prob) {', "if (globalThis.__fail?.angle === beta) throw new Error('심어 둔 오류(각 비교)');"],
+    ['export function designRow(c, plate) {', "if (globalThis.__fail?.plate === plate.id) throw new Error('심어 둔 오류(판형 비교)');"],
+  ];
+  const withFaults = (src) => {
+    for (const [at, line] of POINTS) {
+      if (src.split(at).length !== 2) throw new Error(`section R: "${at}" is not in js/core/design.js exactly once`);
+      src = src.replace(at, `${at}\n  ${line}`);
+    }
+    return src;
+  };
+  const elsewhere = [];
+  // the page of the sources links its two web fonts; the single file of dist/ carries no such link (section A)
+  const FONTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com\//;
+  let fontRequests = 0;
+  /** The page from the sources. fail: what is to throw from the start. */
+  const openSources = async (fail = null) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', acceptDownloads: true });
+    await ctx.route(/^(https?|wss?):/, (route) => {
+      const url = new globalThis.URL(route.request().url()); // URL is the address of the single file in this script
+      if (url.origin !== ORIGIN) {
+        if (FONTS.test(url.href)) fontRequests++;
+        else elsewhere.push(url.href);
+        return route.abort();
+      }
+      const path = decodeURIComponent(url.pathname);
+      const file = resolve(join(ROOT, path === '/' ? 'index.html' : path.slice(1)));
+      if (!file.startsWith(ROOT + sep) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
+      const body = path === '/js/core/design.js' ? Buffer.from(withFaults(readFileSync(file, 'utf8'))) : readFileSync(file);
+      return route.fulfill({ status: 200, body, contentType: TYPES[extname(file)] ?? 'application/octet-stream' });
+    });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    if (fail) await ctx.addInitScript((f) => (globalThis.__fail = f), fail);
+    const page = await ctx.newPage();
+    page.logged = [];
+    page.on('console', (m) => {
+      if ((m.type() === 'error' || m.type() === 'warning') && !FONTS.test(m.location().url ?? '')) page.logged.push(m.text());
+    });
+    page.on('pageerror', (e) => problems.push(`[R] uncaught: ${e.message}`));
+    page.on('requestfailed', (r) => {
+      if (!FONTS.test(r.url())) page.logged.push(`request failed: ${r.url()} ${r.failure()?.errorText}`);
+    });
+    await page.goto(`${ORIGIN}/index.html`, { waitUntil: 'load' });
+    return { ctx, page };
+  };
+  const setFail = (page, fail) => page.evaluate((f) => (globalThis.__fail = f), fail);
+  const again = (page) => page.evaluate(() => document.querySelector('#f-margin').dispatchEvent(new Event('input', { bubbles: true })));
+  /** Waits for the page to come to rest; false if a card still says that it is being calculated after 30 s. */
+  const rests = (page) => settled(page, 30000).then(() => true, () => false);
+  const CARDS = ['tiles', 'notes-card', 'tq-card', 'streams-card', 'zones-card', 'scan-card', 'angle-card', 'compare-card', 'basis-card'];
+  /** The cards of a result that the single file, opened afresh, does not show for the default inputs. */
+  const pageCards = async () => {
+    const { ctx, page } = await open();
+    const hidden = await page.evaluate((ids) => ids.filter((id) => document.getElementById(id).hidden), CARDS);
+    await ctx.close();
+    return hidden;
+  };
+  let usualCards;
+  const cards = (page) =>
+    page.evaluate((ids) => {
+      const $ = (id) => document.getElementById(id);
+      const table = (id) => ({
+        busy: $(id).getAttribute('aria-busy') === 'true',
+        rows: [...($(id).tBodies[0]?.rows ?? [])].map((tr) => ({ key: tr.dataset.key, stale: tr.classList.contains('stale'), current: tr.classList.contains('current'), text: tr.textContent })),
+      });
+      const chart = (id) => ({ svg: !!$(id).querySelector('svg'), text: $(id).querySelector('p')?.textContent ?? '', pending: $(id).classList.contains('pending') });
+      return {
+        angle: table('angle-table'),
+        compare: table('compare-table'),
+        angleNote: $('angle-note').textContent,
+        compareNote: $('compare-note').hidden ? null : $('compare-note').textContent,
+        main: chart('angle-main'),
+        dp: chart('angle-dp'),
+        scanMargin: chart('scan-margin'),
+        scanDp: chart('scan-dp'),
+        saysBusy: ['scan-card', 'angle-card', 'compare-card'].filter((id) => !$(id).hidden && /계산 중/.test($(id).textContent)),
+        banner: $('banner').hidden ? null : $('banner').textContent,
+        greyed: $('results').classList.contains('stale'),
+        hiddenCards: ids.filter((id) => $(id).hidden),
+        heroLabel: $('hero-label').textContent,
+        heroValue: $('hero-value').textContent,
+        jump: $('jump-text').textContent,
+      };
+    }, CARDS);
+  /** The errors the page logged since the last call: they must be the ones that were planted, and nothing else. */
+  const loggedOnly = (page, what, pattern, count) => {
+    const got = page.logged.splice(0);
+    check(`${what}: the page logs the planted error and nothing else`, got.length === count && got.every((t) => pattern.test(t)), JSON.stringify(got).slice(0, 500));
+  };
+  const plateIds = base.plates.map((p) => p.id);
+  const angleKeys = ANGLE_SWEEP.map(String);
+
+  {
+    // 1 — the sources as they are, with the four lines idle: the page is the one the sources describe
+    const { ctx, page } = await openSources();
+    check('the page from the sources comes to rest', await rests(page));
+    note(await compare(page, 'the page from the sources, nothing thrown'));
+    const res = await anglesVersusSources(page);
+    check('its angle card equals the sources', res.problems.length === 0, res.problems.join('\n'));
+    let c = await cards(page);
+    const usual = (await pageCards()).join(); // the cards the single file leaves out for the same inputs
+    usualCards = usual;
+    check('nothing is logged and the same cards are shown as in the single file', page.logged.length === 0 && c.hiddenCards.join() === usual && c.compareNote === null, `${JSON.stringify(page.logged)} [${c.hiddenCards}] / [${usual}] ${c.compareNote}`);
+    const whole = c;
+
+    // 2 — the angle comparison breaks off at 50 deg
+    await setFail(page, { angle: 50 });
+    await again(page);
+    check('angle comparison broken off: no card stays "being calculated"', await rests(page));
+    c = await cards(page);
+    check('the rows that were calculated stay, the others go', JSON.stringify(c.angle.rows.map((r) => r.key)) === JSON.stringify(angleKeys.slice(0, angleKeys.indexOf('50'))) && c.angle.rows.every((r) => !r.stale), JSON.stringify(c.angle.rows.map((r) => [r.key, r.stale])));
+    check('the table is no longer busy and nothing in the card says "being calculated"', !c.angle.busy && c.saysBusy.length === 0, `${c.angle.busy} ${c.saysBusy}`);
+    check('both charts say that the comparison could not be calculated', [c.main, c.dp].every((h) => !h.svg && !h.pending && h.text === '쉐브론 각 비교를 계산하지 못했습니다.'), JSON.stringify([c.main, c.dp]));
+    check('the finding of the result before is gone', c.angleNote === '', c.angleNote);
+    check('the scan and the plate comparison are finished all the same', c.scanMargin.svg && c.scanDp.svg && c.compare.rows.length === plateIds.length && c.compare.rows.every((r) => !r.stale) && !c.compare.busy && c.compareNote === null, JSON.stringify([c.scanMargin, c.compare.rows.length, c.compareNote]));
+    check('the result itself is shown as usual', c.banner === null && !c.greyed && c.heroValue === whole.heroValue, `${c.banner} ${c.greyed} ${c.heroValue}`);
+    loggedOnly(page, 'angle comparison broken off', /심어 둔 오류\(각 비교\)/, 1);
+    // a row that stayed still applies its angle
+    await page.locator('#angle-table tr[data-key="45"] button').click();
+    check('a row that stayed applies its angle', (await rests(page)) && JSON.parse(await storedState(page)).beta === 45, await storedState(page));
+    c = await cards(page);
+    check('after that the card is at rest again, with the applied row marked', c.saysBusy.length === 0 && !c.angle.busy && c.angle.rows.find((r) => r.key === '45')?.current === true, JSON.stringify(c.angle.rows.map((r) => [r.key, r.current])));
+    loggedOnly(page, 'the same again after applying a row', /심어 둔 오류\(각 비교\)/, 1);
+
+    // 3 — nothing thrown any more: the card is whole again
+    await setFail(page, null);
+    await page.locator('#angle-table tr[data-key="30"] button').click();
+    check('with nothing thrown the page comes to rest', await rests(page));
+    const back = await anglesVersusSources(page);
+    check('the angle card is whole again and equals the sources', back.problems.length === 0, back.problems.join('\n'));
+    c = await cards(page);
+    check('all rows are back and both charts are drawn', c.angle.rows.length === angleKeys.length && c.main.svg && c.dp.svg && c.angleNote !== '', JSON.stringify([c.angle.rows.length, c.main, c.dp, c.angleNote]));
+    check('nothing is logged', page.logged.length === 0, JSON.stringify(page.logged));
+    await compare(page, 'after the angle comparison recovered');
+
+    // 4 — the plate comparison breaks off at the fourth plate
+    await setFail(page, { plate: plateIds[3] });
+    await again(page);
+    check('plate comparison broken off: no card stays "being calculated"', await rests(page));
+    c = await cards(page);
+    check('the plates that were calculated stay, the others go', JSON.stringify(c.compare.rows.map((r) => r.key)) === JSON.stringify(plateIds.slice(0, 3)) && c.compare.rows.every((r) => !r.stale) && !c.compare.busy, JSON.stringify(c.compare.rows.map((r) => [r.key, r.stale])));
+    check('the card says that the comparison broke off', /판형 비교를 끝까지 계산하지 못했습니다/.test(c.compareNote ?? ''), String(c.compareNote));
+    check('the angle comparison and the scan are whole', c.angle.rows.length === angleKeys.length && c.angle.rows.every((r) => !r.stale) && c.main.svg && c.scanMargin.svg && c.saysBusy.length === 0, JSON.stringify([c.angle.rows.length, c.saysBusy]));
+    loggedOnly(page, 'plate comparison broken off', /심어 둔 오류\(판형 비교\)/, 1);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#btn-save')]);
+    const saved = readFileSync(await dl.path(), 'utf8');
+    const body = saved.replace(/<style[\s\S]*?<\/style>/g, '');
+    check('a sheet saved now says so as well, and nothing in it is "being calculated"', /판형 비교를 끝까지 계산하지 못했습니다/.test(body) && !/계산 중/.test(body), `${saved.length} bytes`);
+    page.logged.splice(0); // saving finishes the comparisons once more, which throws once more
+    await setFail(page, null);
+    await again(page);
+    check('with nothing thrown the plate comparison is whole again', (await rests(page)) && (await cards(page)).compare.rows.length === plateIds.length && (await cards(page)).compareNote === null);
+    check('nothing is logged', page.logged.length === 0, JSON.stringify(page.logged));
+
+    // 5 — the scan breaks off
+    await setFail(page, { scan: true });
+    await again(page);
+    check('scan broken off: no card stays "being calculated"', await rests(page));
+    c = await cards(page);
+    check('both scan charts say that the scan could not be calculated', [c.scanMargin, c.scanDp].every((h) => !h.svg && !h.pending && h.text === '판 수에 따른 변화를 계산하지 못했습니다.'), JSON.stringify([c.scanMargin, c.scanDp]));
+    check('both comparisons are whole', c.angle.rows.length === angleKeys.length && c.compare.rows.length === plateIds.length && [...c.angle.rows, ...c.compare.rows].every((r) => !r.stale) && c.main.svg && c.compareNote === null, JSON.stringify([c.angle.rows.length, c.compare.rows.length]));
+    loggedOnly(page, 'scan broken off', /심어 둔 오류\(판 수 스캔\)/, 1);
+    await setFail(page, null);
+    await again(page);
+    check('with nothing thrown the scan is drawn again', (await rests(page)) && (await cards(page)).scanMargin.svg && (await cards(page)).scanDp.svg);
+
+    // 6 — the calculation itself throws something it does not know
+    const before = await cards(page);
+    await setFail(page, { main: true });
+    await again(page);
+    await page.waitForFunction(() => !document.querySelector('#banner').hidden, null, { timeout: 20000 }).catch(() => {});
+    check('calculation broken off: the page comes to rest', await rests(page));
+    c = await cards(page);
+    check('the banner names an error of the program, not of the inputs', /^계산 중 오류가 났습니다\. 심어 둔 오류\(계산\)$/.test(c.banner ?? ''), String(c.banner));
+    check('the result before stays, greyed, with its cards whole', c.greyed && c.heroValue === before.heroValue && c.saysBusy.length === 0 && c.angle.rows.length === angleKeys.length && c.compare.rows.length === plateIds.length && c.hiddenCards.join() === before.hiddenCards.join(), JSON.stringify([c.greyed, c.heroValue, c.saysBusy, c.hiddenCards]));
+    loggedOnly(page, 'calculation broken off', /심어 둔 오류\(계산\)/, 1);
+    await setFail(page, null);
+    await again(page);
+    check('with nothing thrown the result is fresh again', (await rests(page)) && (await cards(page)).banner === null && !(await cards(page)).greyed);
+    await compare(page, 'after the calculation recovered');
+
+    // 7 — a rating: the plate count of a row cannot be calculated when the row is pressed
+    await seg(page, 'mode-rating');
+    check('rating: the page comes to rest', await rests(page));
+    const stateBefore = JSON.parse(await storedState(page));
+    const target = plateIds.find((id) => id !== stateBefore.plate.id);
+    await setFail(page, { plate: target });
+    await page.locator(`#compare-table tr[data-key="${target}"] button`).click();
+    check('rating, plate count of the pressed row not to be had: the page comes to rest', await rests(page));
+    const stateAfter = JSON.parse(await storedState(page));
+    check('the plate is applied and the plate count stays as it was', stateAfter.plate.id === target && stateAfter.N === stateBefore.N, `${stateAfter.plate.id} ${stateAfter.N} / ${stateBefore.N}`);
+    c = await cards(page);
+    check('the comparison that follows says that it broke off', /판형 비교를 끝까지 계산하지 못했습니다/.test(c.compareNote ?? '') && c.saysBusy.length === 0, String(c.compareNote));
+    loggedOnly(page, 'rating with a row that cannot be calculated', /심어 둔 오류\(판형 비교\)/, 2);
+    await ctx.close();
+  }
+  {
+    // 8 — the very first calculation throws: there is no result to keep
+    const { ctx, page } = await openSources({ main: true });
+    await page.waitForFunction(() => !document.querySelector('#banner').hidden, null, { timeout: 30000 }).catch(() => {});
+    const c = await cards(page);
+    check('first calculation broken off: the banner says so', /^계산 중 오류가 났습니다\. 심어 둔 오류\(계산\)$/.test(c.banner ?? ''), String(c.banner));
+    check('the headline says that nothing was calculated, and the cards of a result are not shown', c.heroLabel === '계산하지 못했습니다' && c.hiddenCards.length === CARDS.length, `${c.heroLabel} ${c.hiddenCards}`);
+    loggedOnly(page, 'first calculation broken off', /심어 둔 오류\(계산\)/, 1);
+    await setFail(page, null);
+    await again(page);
+    check('with nothing thrown the first result appears', await rests(page));
+    const d = await cards(page);
+    check('the cards of a result are shown and whole', d.banner === null && d.hiddenCards.join() === usualCards && d.angle.rows.length === angleKeys.length && d.compare.rows.length === plateIds.length && d.saysBusy.length === 0, JSON.stringify([d.banner, d.hiddenCards, d.saysBusy]));
+    await compare(page, 'the first result after a broken-off first calculation');
+    await ctx.close();
+  }
+  check('the page from the sources asked for nothing outside its own files but its web fonts', elsewhere.length === 0, elsewhere.join('\n'));
+  note(`소스 그대로의 페이지는 웹 글꼴 스타일시트를 ${fontRequests}회 요청함(이 점검에서는 차단). 배포용 단일 파일에는 이 링크가 없음(A 구간에서 확인)`);
+  note('소스 4곳(계산·판 수 스캔·각 비교·판형 비교)에 오류를 심어 실행: 중단된 비교는 계산된 행만 남기고 그 사실을 알리며, 다음 계산에서 모두 되돌아옴');
 }
 
 if (section) section.t1 ??= Date.now();

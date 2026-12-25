@@ -1,6 +1,8 @@
 # Checks every push on machines of GitHub: the unit tests and the reproducible build on Linux,
-# Windows and macOS; the installer on real Windows (install, repair, upgrade, removal, a user
-# without administrator rights, Microsoft Defender); ClamAV; the program in Edge, Firefox and WebKit.
+# Windows and macOS; the installer on real Windows (Windows Server 2022 and 2025, and Windows 11
+# on Arm, which is a desktop edition): install, repair, upgrade, removal, a user without
+# administrator rights, a user with a Korean name, Microsoft Defender; ClamAV; the program in
+# Edge, Firefox and WebKit.
 # It needs no secrets and gets a read-only token. Each step writes what it found as an annotation
 # of the run. To stop these checks, delete this file.
 name: verify
@@ -46,6 +48,14 @@ jobs:
       - name: ClamAV, a second anti-virus engine
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "ClamAV scan" "bash tools/clamav_check.sh"
+      # WebKit is the engine of Safari. This build of it for Linux is not Safari, but it runs
+      # even when no macOS machine is to be had.
+      - name: WebKit for Linux
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "WebKit for Linux" "npm install --no-save $PLAYWRIGHT && npx playwright install --with-deps webkit"
+      - name: Step by step in WebKit (the build for Linux)
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Step check in WebKit on Linux" "node tools/webkit_check.mjs --engine webkit --annotate"
 
   windows:
     name: ${{ matrix.os }} (installer, Defender, Edge)
@@ -53,7 +63,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        # windows-11-arm is Windows 11, a desktop edition: the two others are server editions
+        os: [windows-2022, windows-2025, windows-11-arm]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -63,8 +74,10 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: npm ci && npm install --no-save "$PLAYWRIGHT"
+      - name: Dependencies
+        run: node tools/ci_step.mjs "Dependencies" "npm ci && npm install --no-save $PLAYWRIGHT"
       - name: Unit tests
+        if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
       - name: Install, repair, upgrade, remove
         if: ${{ !cancelled() }}
@@ -81,6 +94,9 @@ jobs:
       - name: Install and remove as a user without administrator rights
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Standard user" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check StandardUser"
+      - name: The same as a user with a Korean name
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Standard user with a Korean name" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check StandardUser -Hangul"
       - name: Microsoft Defender
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Microsoft Defender scan" "powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows_checks.ps1 -Check Defender"
@@ -97,7 +113,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - run: npm ci && npm install --no-save "$PLAYWRIGHT" && npx playwright install firefox
+      - name: Dependencies
+        run: node tools/ci_step.mjs "Dependencies" "npm ci && npm install --no-save $PLAYWRIGHT && npx playwright install firefox"
       - name: Every function of the page in Edge
         run: node tools/ci_step.mjs "Browser check in Edge" "node tools/browser_check.mjs --channel msedge --annotate"
       - name: Random operation in Edge
@@ -109,7 +126,8 @@ jobs:
 
   macos:
     name: macOS (unit tests, WebKit)
-    runs-on: macos-latest
+    # an Intel machine: when this was written the Arm machines of macos-latest were not to be had
+    runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -119,8 +137,10 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci && npm install --no-save "$PLAYWRIGHT" && npx playwright install webkit
+      - name: Dependencies
+        run: node tools/ci_step.mjs "Dependencies" "npm ci && npm install --no-save $PLAYWRIGHT && npx playwright install webkit"
       - name: Unit tests
+        if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
       - name: Step by step in WebKit
         if: ${{ !cancelled() }}

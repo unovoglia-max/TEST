@@ -18,6 +18,11 @@
     <Package InstallerVersion="200" Compressed="yes" InstallScope="perUser" Description="BPHE Designer $(var.Version)" Comments="Brazed plate heat exchanger design sheet. One web document and two shortcuts, for the current user; no executable code." />
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BPHE Designer is already installed. Remove it first to install this older version." />
     <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+    <!-- The package is laid out for one user (folders, registry key, shortcuts). Started with ALLUSERS=1
+         it would put the same things under an administrator's rights for the whole machine, which
+         has not been tried and is not meant; so that is refused. Removing or repairing an installed
+         product is never refused. -->
+    <Condition Message="BPHE Designer installs for the current user only. Start the installer without the ALLUSERS option.">Installed OR NOT ALLUSERS</Condition>
 
     <Icon Id="AppIcon.ico" SourceFile="bphe.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />

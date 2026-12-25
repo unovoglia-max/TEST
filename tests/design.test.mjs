@@ -320,7 +320,7 @@ test('angle comparison: a harder plate needs fewer plates and costs more pressur
     }
     ratio[c.duty] = rows.at(-1).U / rows[0].U;
   }
-  // the condensation equation has no angle in it: only the water side changes, so U changes far less
+  // the equation of the condensing zone has no angle in it: mostly the water side changes, so U changes far less
   assert.ok(ratio.condenser < 1.3 && ratio.evaporator > 1.4 && ratio.liquid > 1.6, JSON.stringify(ratio));
 });
 
@@ -371,6 +371,58 @@ test('angle comparison: a rating says which requirement an angle fails, and an i
   const out = angleRow(evaporatorCase(), 85);
   assert.equal(out.limiting, 'spec');
   assert.match(out.message, /쉐브론/);
+});
+
+test('a design set by a pressure-drop limit is told that the angle changes the count, not that a smaller angle saves plates', () => {
+  // water to water under tight limits: the count is set by the pressure drop, and 35 deg is already the best angle
+  const c = liquidCase({ plate: plate('G3-530'), beta: 35, dpMax: { hot: 7500, cold: 7500 } });
+  const out = solveCase(c);
+  const note = assess(c, out).find((n) => n.code === 'dp-governed');
+  assert.ok(out.found && note, 'the count is set by the pressure drop');
+  const rows = sweepAngles(c.beta).map((b) => angleRow(c, b, out.prob));
+  assert.deepEqual(fewestPlates(rows).map((r) => r.beta), [35]);
+  assert.ok(rows.find((r) => r.beta === 30).N > out.N, 'the smaller angle needs more plates here');
+  assert.ok(!/줄일 수 있습니다/.test(note.text), note.text);
+  assert.ok(/판 수가 줄 수도 늘 수도 있습니다/.test(note.text) && note.text.includes("'쉐브론 각 비교'와 '판형 비교'"), note.text);
+  // elsewhere a smaller angle does save plates: the same sentence holds
+  const c2 = liquidCase({ plate: plate('G3-530'), beta: 65, dpMax: { hot: 30000, cold: 30000 } });
+  const out2 = solveCase(c2);
+  const rows2 = sweepAngles(c2.beta).map((b) => angleRow(c2, b, out2.prob));
+  assert.ok(assess(c2, out2).some((n) => n.code === 'dp-governed') && Math.min(...rows2.filter((r) => r.found).map((r) => r.N)) < out2.N);
+
+  // no count meets the limit: a smaller angle is suggested only where the comparison has one
+  const tight = (beta) => {
+    const cc = liquidCase({ plate: plate('G3-530'), beta, dpMax: { hot: 50, cold: 50 } });
+    const o = solveCase(cc);
+    assert.ok(!o.found && o.limiting === 'pressure-drop');
+    return assess(cc, o).find((n) => n.code === 'no-solution').text;
+  };
+  assert.ok(/더 작은 쉐브론 각/.test(tight(45)) && tight(45).includes("'쉐브론 각 비교'"));
+  assert.ok(!/쉐브론 각/.test(tight(30)) && /더 큰 판형을 선택하세요/.test(tight(30)), tight(30));
+});
+
+test('a condenser over the chevron angle: the condensing zone keeps its coefficient, the single-phase zones and the water side do not', () => {
+  // the numbers of docs/theory.md, section 2.6
+  const zones = (name, beta) => {
+    const c = condenserCase({ mode: 'rating', N: 80, beta });
+    if (name) c.hot = { ...c.hot, fluid: refrigerant(name) };
+    const r = solveCase(c).result;
+    assert.ok(r.feasible && r.converged, `${name ?? 'R410A'} ${beta}`);
+    assert.deepEqual(r.zones.map((z) => z.hot), ['V', 'TP', 'L']);
+    return r.zones;
+  };
+  const [lo, hi] = [zones(null, 30), zones(null, 65)];
+  const round = (zs, k) => zs.map((z) => Math.round(z[k]));
+  assert.deepEqual(round(lo, 'hHot'), [826, 1604, 481]);
+  assert.deepEqual(round(hi, 'hHot'), [1101, 1605, 909]);
+  assert.ok(rel(hi[1].hHot, lo[1].hHot) < 0.002, 'condensing zone: the same coefficient at both angles');
+  assert.ok(hi[0].hHot / lo[0].hHot > 1.3 && hi[2].hHot / lo[2].hHot > 1.8, 'vapour and liquid zones follow the single-phase equation');
+  const waterSide = hi[1].hCold / lo[1].hCold;
+  assert.ok(waterSide > 1.85 && waterSide < 1.95, `water side ${waterSide}`);
+  assert.ok(lo[1].Q / lo.reduce((s, z) => s + z.Q, 0) > 0.7, 'the condensing zone carries most of the heat');
+  // a zeotropic blend: the correction for the vapour film brings the angle into the condensing zone as well
+  const blend = zones('R407C', 65)[1].hHot / zones('R407C', 30)[1].hHot;
+  assert.ok(blend > 1.04 && blend < 1.08, `R407C ${blend}`);
 });
 
 test('an angle beyond the reference angle of the two-phase equations is flagged on refrigerant duties only', () => {

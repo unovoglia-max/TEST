@@ -24,7 +24,7 @@ import { createRequire } from 'node:module';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
 import { INSTALLED_HTML } from './build_standalone.mjs';
-import { expected, diffLines, headline, outcome, readAngleCard, angleProblems } from './page_lib.mjs';
+import { expected, diffLines, headline, outcome, readAngleCard, angleProblems, rowInputChecks } from './page_lib.mjs';
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -162,6 +162,7 @@ if (ENGINE === 'webkitgtk') {
       rec.steps.push({ ...JSON.parse(await page.evaluate('window.__t.snapshot()')), label: s.label });
     }
     if (SHOT) await page.screenshot({ path: resolve(SHOT) });
+    rec.real = await rowInputChecks(page, settledInPage);
   } catch (e) {
     (rec.driver_errors ??= []).push(e.message.split('\n')[0]);
   }
@@ -220,12 +221,17 @@ for (const s of rec.steps) {
     if (want) {
       const st = JSON.parse(s.state);
       check(`${s.label}: the angle is in the form`, st.beta === want.beta && (!want.betaSel || st.betaSel === want.betaSel), `${st.betaSel} ${st.beta}`);
-      if (want.focus) check(`${s.label}: the focus is back on that row`, s.focus === want.focus, s.focus);
+      if (want.focus) check(`${s.label}: the focus is on that row`, s.focus === want.focus, s.focus);
       if (want.rows) check(`${s.label}: ${want.rows} rows`, s.angle?.rows.length === want.rows, String(s.angle?.rows.length));
       if (want.plate) check(`${s.label}: the plate is in the form`, st.plate.id === want.plate, st.plate.id);
     }
   }
   lines.push(`${s.label}: ${outcome(exp)}`);
+}
+// real keys and mouse buttons (a Playwright engine only)
+if (ENGINE !== 'webkitgtk') {
+  check('the checks with real keys and mouse buttons ran', (rec.real ?? []).length === 15, String((rec.real ?? []).length));
+  for (const r of rec.real ?? []) check(`real input: ${r.what}`, r.ok, r.detail);
 }
 
 console.log(`${rec.engine} — ${rec.userAgent}`);

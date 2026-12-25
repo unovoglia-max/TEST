@@ -4,7 +4,7 @@ import { loadBase } from './ui/data.js';
 import { defaultState, restoreState, knownOptions, getPath, setPath, loadStored, store, plateStateFromRecord, CHEVRON_PRESETS } from './ui/state.js';
 import { renderDynamic, fillPlateOptions, fillValues, readControl, updateHints, setSaturationHint, showCustomAngle, idOf } from './ui/form.js';
 import { buildCase, liquidFrom, plateDims } from './ui/case.js';
-import { describe, renderResults, renderSummary, renderScan, scanMessage, renderCompare, renderAngles, angleFailed, angleName, textReport } from './ui/results.js';
+import { describe, renderResults, renderSummary, renderScan, scanMessage, scanPending, renderCompare, renderAngles, angleFailed, angleName, textReport } from './ui/results.js';
 import { renderSketch } from './ui/plateSketch.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles } from './core/design.js';
 import { CAPACITY_UNITS, FLOW_UNITS, flowToKgs, kgsToFlow, convertKept, fx } from './ui/units.js';
@@ -149,24 +149,36 @@ function* extraSteps(c, out) {
     for (const beta of angles) {
       yield;
       angleRows.push(angleRow(c, beta, out.prob));
-      renderAngles(results, c, angleRows, angles.length - angleRows.length, pickAngle);
+      renderAngles(results, c, angleRows, angles, pickAngle);
     }
   } catch (e) {
     console.error(e);
     angleFailed(results);
   }
 
+  const ids = base.plates.map((p) => p.id);
   const rows = [];
+  let brokeOff = false;
   try {
     for (const plate of base.plates) {
       yield;
       rows.push(designRow(c, plate));
-      renderCompare(results, rows, null, c.plate.id, base.plates.length - rows.length, pickPlate);
+      renderCompare(results, rows, null, c.plate.id, ids, pickPlate);
     }
   } catch (e) {
     console.error(e);
+    brokeOff = true;
   }
-  renderCompare(results, rows, bestRow(rows), c.plate.id, 0, pickPlate);
+  // the finished table: the rows that were calculated, with the best of them marked
+  renderCompare(
+    results,
+    rows,
+    bestRow(rows),
+    c.plate.id,
+    rows.map((r) => r.plate.id),
+    pickPlate,
+    brokeOff,
+  );
 }
 
 /** Runs the unfinished scan and comparisons in the background for as long as `gen` is the latest calculation. */
@@ -197,29 +209,68 @@ function deferred(gen, c, out) {
   if (!applies) return;
   document.getElementById('scan-sub').textContent =
     c.mode === 'design' ? '같은 조건에서 판 수만 바꾼 결과. 점은 선정된 판 수입니다.' : '같은 조건에서 판 수만 바꾼 결과. 점은 입력한 판 수입니다.';
-  scanMessage(results, '계산 중');
-  renderAngles(results, c, [], sweepAngles(c.beta).length, pickAngle);
-  renderCompare(results, [], null, c.plate.id, base.plates.length, pickPlate);
+  // what the cards showed for the result before stays, greyed, until its place is taken
+  scanPending(results);
+  renderAngles(results, c, [], sweepAngles(c.beta), pickAngle);
+  renderCompare(
+    results,
+    [],
+    null,
+    c.plate.id,
+    base.plates.map((p) => p.id),
+    pickPlate,
+  );
   extra = { steps: extraSteps(c, out) };
   runExtras(gen);
 }
 
-function pickPlate(row) {
-  const rec = base.plateRecords.find((p) => p.id === row.plate.id);
+// A row of a comparison applies what it shows. A row that changes nothing (it is applied already:
+// a second click) says so and starts no calculation.
+
+/**
+ * The plate count a plate needs for the result on screen. A rating takes it over together with the
+ * plate. It is calculated when the row is pressed: the row itself may still be waiting for its numbers.
+ */
+function plateCountFor(id) {
+  const plate = base.plates.find((p) => p.id === id);
+  if (!last || !plate) return null;
+  try {
+    return designRow(last.c, plate).N;
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
+}
+
+function pickPlate(id) {
+  const rec = base.plateRecords.find((p) => p.id === id);
   if (!rec) return;
+  const before = JSON.stringify(state);
   state.plate = plateStateFromRecord(rec);
-  if (state.mode !== 'design' && row.N) state.N = row.N;
+  if (state.mode !== 'design') {
+    const N = plateCountFor(id);
+    if (N) state.N = N;
+  }
+  if (JSON.stringify(state) === before) {
+    toast(`${rec.id} 판형은 이미 적용되어 있습니다.`);
+    return;
+  }
   fillValues(form, state);
   toast(`${rec.id} 판형을 적용했습니다.`);
   recompute();
 }
 
-function pickAngle(row) {
-  state.betaSel = Object.keys(CHEVRON_PRESETS).find((k) => CHEVRON_PRESETS[k] === row.beta) ?? 'custom';
-  state.beta = row.beta;
+function pickAngle(beta) {
+  const before = JSON.stringify(state);
+  state.betaSel = Object.keys(CHEVRON_PRESETS).find((k) => CHEVRON_PRESETS[k] === beta) ?? 'custom';
+  state.beta = beta;
+  if (JSON.stringify(state) === before) {
+    toast(`쉐브론 각 ${angleName(beta)}는 이미 적용되어 있습니다.`);
+    return;
+  }
   showCustomAngle(form, state);
   fillValues(form, state);
-  toast(`쉐브론 각 ${angleName(row.beta)}를 적용했습니다.`);
+  toast(`쉐브론 각 ${angleName(beta)}를 적용했습니다.`);
   recompute();
 }
 
@@ -348,14 +399,15 @@ function reportHtml() {
   clone.classList.remove('stale');
   clone.querySelectorAll('.tooltip, #banner, [hidden]').forEach((n) => n.remove());
   clone.querySelectorAll('[tabindex]').forEach((n) => n.removeAttribute('tabindex'));
-  clone.querySelectorAll('tr.clickable').forEach((n) => n.classList.remove('clickable'));
   clone.querySelectorAll('details').forEach((d) => {
     d.open = d.id === 'method' || d.id === 'basis-card';
   });
-  // in a saved sheet the rows of the comparisons are not buttons
+  // in a saved sheet the rows of the comparisons cannot be picked: their buttons become their text
   clone.querySelectorAll('.pick-hint').forEach((n) => n.remove());
-  clone.querySelectorAll('tr[role="button"]').forEach((n) => {
-    for (const a of ['role', 'aria-label', 'data-key']) n.removeAttribute(a);
+  clone.querySelectorAll('button.rowpick').forEach((b) => b.replaceWith(b.textContent));
+  clone.querySelectorAll('tr.clickable').forEach((n) => {
+    n.classList.remove('clickable');
+    n.removeAttribute('data-key');
   });
   const date = last?.vm.title.find(([k]) => k === '계산일')?.[1] ?? '';
   const css = collectCss().replace(/<\/style/gi, '<\\/style');

@@ -1082,6 +1082,25 @@ table.data tr.dim th {
   color: var(--ink-2);
 }
 
+/* the button of a row that can be picked: it reads as the name it carries */
+table.data .rowpick {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* a row that is waiting for its numbers: those of the result before are greyed, its name is not (it can be pressed) */
+table.data tr.stale td {
+  opacity: 0.4;
+}
+
 .share {
   display: inline-block;
   width: 56px;
@@ -1130,6 +1149,11 @@ table.data tr.dim th {
   margin-bottom: 10px;
 }
 
+/* the finding of the result before, while the comparison is being calculated anew */
+.finding.pending {
+  opacity: 0.4;
+}
+
 #angle-card .chart-pair {
   margin-top: 18px;
 }
@@ -1158,6 +1182,28 @@ table.data tr.dim th {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
   border-radius: 2px;
+}
+
+/* a chart that is being calculated anew: the drawing before stays, greyed, under a short message */
+.chart.pending svg {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.chart p.busy {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 1px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
 }
 
 .chart-pair {

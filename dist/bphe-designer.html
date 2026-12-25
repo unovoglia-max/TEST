@@ -1159,6 +1159,25 @@ table.data tr.dim th {
   color: var(--ink-2);
 }
 
+/* the button of a row that can be picked: it reads as the name it carries */
+table.data .rowpick {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* a row that is waiting for its numbers: those of the result before are greyed, its name is not (it can be pressed) */
+table.data tr.stale td {
+  opacity: 0.4;
+}
+
 .share {
   display: inline-block;
   width: 56px;
@@ -1207,6 +1226,11 @@ table.data tr.dim th {
   margin-bottom: 10px;
 }
 
+/* the finding of the result before, while the comparison is being calculated anew */
+.finding.pending {
+  opacity: 0.4;
+}
+
 #angle-card .chart-pair {
   margin-top: 18px;
 }
@@ -1235,6 +1259,28 @@ table.data tr.dim th {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
   border-radius: 2px;
+}
+
+/* a chart that is being calculated anew: the drawing before stays, greyed, under a short message */
+.chart.pending svg {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.chart p.busy {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 1px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-2);
+  white-space: nowrap;
 }
 
 .chart-pair {
@@ -1797,6 +1843,7 @@ table.data.plain th {
         <h2>판형 비교</h2>
         <p class="card-sub">같은 조건을 판형 라이브러리 전체에 설계해 본 결과. <span class="pick-hint">행을 누르면 그 판형을 적용합니다.</span></p>
       </header>
+      <p class="finding" id="compare-note" hidden></p>
       <div class="scroll"><table class="data" id="compare-table"></table></div>
     </section>
 
@@ -1840,15 +1887,15 @@ table.data.plain th {
             <tr><td>단상 열전달 (Martin)</td><td>Nu ∝ (f · Re² · sin 2β)<sup>0.374</sup></td><td>Re 2000, 물(Pr 7)에서 Nu 48 → 69 → 91 (약 1.9배)</td></tr>
             <tr><td>증발 열전달 (Amalfi)</td><td>(β/70°)의 거듭제곱. 지수는 본드수 4 미만에서 1.101, 그 이상에서 0.248</td><td>H가 L의 2.3배 (본드수 4 미만), 1.2배 (그 이상)</td></tr>
             <tr><td>2상 마찰 (Amalfi)</td><td>계수 2.125 × (β/70°)<sup>9.993</sup> + 0.955</td><td>0.96 → 1.00 → 1.97. 70°를 넘으면 급증 (80°에서 9.0)</td></tr>
-            <tr><td>응축 열전달 (Longo)</td><td>β가 들어 있지 않음</td><td>변화 없음</td></tr>
+            <tr><td>응축 열전달 (Longo)</td><td>β가 들어 있지 않음</td><td>응축 구간의 막계수는 변화 없음</td></tr>
           </tbody>
         </table>
         <ul>
           <li>각이 커지면 열전달이 좋아져 필요한 판 수가 줄지만 압력강하는 그보다 빨리 커집니다. 그래서 압력강하에 여유가 있으면 큰 각(H)이, 허용 압력강하가 빠듯하면 중간이나 작은 각이 판 수가 가장 적습니다. 결과의 '쉐브론 각 비교'는 같은 조건을 30°~65°의 아홉 각(직접 넣은 각이 있으면 그 각도 포함)으로 다시 계산해 이 차이를 보여 줍니다.</li>
           <li>판 수가 같은 각이 여럿이면 프로그램이 하나를 고르지 않습니다. 그 가운데 작은 각은 압력강하가 작고, 큰 각은 여유율이 큽니다.</li>
           <li>M 47.5°는 H판과 L판을 번갈아 겹친 혼합 채널을 두 각의 평균으로 계산하는 근사입니다. 혼합 채널의 실제 성능은 제조사 자료로 확인해야 합니다.</li>
-          <li>응축 열전달식에는 β가 없으므로, 응축기의 각 비교에는 2차 유체측 열전달과 양측 압력강하의 변화만 반영됩니다. 작은 각이 실제보다 유리하게 나올 수 있습니다.</li>
-          <li>증발 열전달과 2상 마찰 식은 β/70°를 변수로 씁니다. 70°를 넘는 각의 결과는 식을 외삽한 값이고 2상 마찰이 급격히 커집니다. 이 경우 검토 의견에 표시됩니다.</li>
+          <li>응축 구간의 열전달식에는 β가 없습니다. 그래서 응축기의 각 비교에 반영되는 것은 2차 유체측 열전달과 양측 압력강하, 그리고 냉매측 가운데 과열 증기 구간과 과냉 액 구간(단상식)의 변화입니다. 보통 열량의 대부분을 차지하는 응축 구간의 냉매측 열전달은 각을 바꿔도 그대로이고, 혼합냉매에서만 보정에 쓰는 증기 단상 열전달 때문에 조금 달라집니다. 실제로는 각이 클수록 응축 열전달도 좋아지는 경향이 보고되어 있으므로, 작은 각이 실제보다 유리하게 나올 수 있습니다.</li>
+          <li>증발 열전달과 2상 마찰 식은 β/70°를 변수로 씁니다. 70°를 넘는 각의 결과는 식을 외삽한 값이고 2상 마찰이 급격히 커집니다. 이 경우 검토 의견에 표시됩니다. 두 식의 바탕이 된 실험 자료가 작은 각 쪽으로 어디까지였는지는 이 프로그램을 만들면서 원 논문으로 확인하지 못했고, 작은 각에는 경고가 나오지 않습니다. 30° 부근과 그보다 작은 각의 냉매측 결과는 경향을 보는 용도로만 쓰세요.</li>
           <li>실제 제품은 제조사가 정한 몇 가지 주름 각(보통 H와 L, 그리고 둘의 혼합)으로만 나옵니다. 각 비교는 어느 쪽 판이 유리한지 방향을 잡는 용도이고, 계산에 쓴 각의 판이 실제로 있는지는 제조사에 확인해야 합니다.</li>
         </ul>
       </div>
@@ -3882,7 +3929,7 @@ table.data.plain th {
       return notes;
     }
     if (out.mode === "design" && !out.found) {
-      const why = out.limiting === "thermal" ? `최대 판 수(${out.N}매)에서도 여유율이 ${fmt(r.margin * 100)} % 로 요구값(${fmt((c.margin ?? 0) * 100)} %)에 못 미칩니다. ` + (c.beta < ANGLE_SWEEP[ANGLE_SWEEP.length - 1] ? "더 큰 판형이나 더 큰 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다." : "더 큰 판형을 선택하세요.") : out.limiting === "convergence" ? `최대 판 수(${out.N}매)까지 살폈지만, 요구 조건을 만족하면서 반복 계산이 수렴하는 판 수를 찾지 못했습니다. 두 유체의 온도가 거의 맞닿는 조건이므로 온도 조건을 완화하거나 다른 판형을 선택하세요.` : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. 더 큰 판형이나 더 작은 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다.`;
+      const why = out.limiting === "thermal" ? `최대 판 수(${out.N}매)에서도 여유율이 ${fmt(r.margin * 100)} % 로 요구값(${fmt((c.margin ?? 0) * 100)} %)에 못 미칩니다. ` + (c.beta < ANGLE_SWEEP[ANGLE_SWEEP.length - 1] ? "더 큰 판형이나 더 큰 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다." : "더 큰 판형을 선택하세요.") : out.limiting === "convergence" ? `최대 판 수(${out.N}매)까지 살폈지만, 요구 조건을 만족하면서 반복 계산이 수렴하는 판 수를 찾지 못했습니다. 두 유체의 온도가 거의 맞닿는 조건이므로 온도 조건을 완화하거나 다른 판형을 선택하세요.` : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. ` + (c.beta > ANGLE_SWEEP[0] ? "더 큰 판형이나 더 작은 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다." : "더 큰 판형을 선택하세요.");
       add("error", "no-solution", why);
     }
     if (out.mode === "design" && out.found && out.N === candidateCounts(c)[0] && r.margin > 0.5) {
@@ -3894,7 +3941,7 @@ table.data.plain th {
       add(
         "info",
         "dp-governed",
-        `판 수는 전열면적이 아니라 압력강하 제한으로 정해졌습니다. ${b.N}매면 면적은 충분하지만 ${sides} 압력강하가 허용값을 넘습니다. 그래서 여유율이 ${fmt(r.margin * 100, 0)} % 로 요구값보다 큽니다. 더 작은 쉐브론 각이나 유로가 넓은 판형으로 바꾸면 판 수를 줄일 수 있습니다. '쉐브론 각 비교'에 각도별 판 수가 있습니다.`
+        `판 수는 전열면적이 아니라 압력강하 제한으로 정해졌습니다. ${b.N}매면 면적은 충분하지만 ${sides} 압력강하가 허용값을 넘습니다. 그래서 여유율이 ${fmt(r.margin * 100, 0)} % 로 요구값보다 큽니다. 쉐브론 각이나 판형을 바꾸면 필요한 판 수가 달라집니다. 각이 작으면 압력강하는 줄지만 열전달도 줄어, 판 수가 줄 수도 늘 수도 있습니다. '쉐브론 각 비교'와 '판형 비교'에서 확인하세요.`
       );
     }
     if (out.mode === "rating") {
@@ -4462,6 +4509,8 @@ table.data.plain th {
   function lineChart(host, spec) {
     var _a3, _b3, _c3;
     (_a3 = host._chart) == null ? void 0 : _a3.destroy();
+    host.classList.remove("pending");
+    host.style.minHeight = "";
     host.replaceChildren();
     (_b3 = spec.legendHost) == null ? void 0 : _b3.replaceChildren();
     const hasData = spec.series.some((s) => s.points.some((p) => p));
@@ -4735,11 +4784,27 @@ table.data.plain th {
       }
     };
   }
-  function chartMessage(host, text) {
+  function chartMessage(host, text, keepRoom = false) {
     var _a3;
+    const height = keepRoom ? host.getBoundingClientRect().height : 0;
     (_a3 = host._chart) == null ? void 0 : _a3.destroy();
     host._chart = null;
+    host.classList.remove("pending");
+    host.style.minHeight = height > 0 ? `${height}px` : "";
     host.replaceChildren(html("p", "empty", text));
+  }
+  function chartPending(host, text) {
+    if (!host.querySelector("svg")) {
+      chartMessage(host, text, true);
+      return;
+    }
+    host.classList.add("pending");
+    let note = host.querySelector("p.busy");
+    if (!note) {
+      note = html("p", "busy");
+      host.append(note);
+    }
+    note.textContent = text;
   }
 
   // js/ui/version.js
@@ -5246,91 +5311,145 @@ table.data.plain th {
     lineChart(root.querySelector("#scan-margin"), spec.margin);
     lineChart(root.querySelector("#scan-dp"), { ...spec.dp, legendHost: root.querySelector("#scan-dp-legend") });
   }
+  var PENDING = "계산 중";
   function scanMessage(root, text) {
     chartMessage(root.querySelector("#scan-margin"), text);
     chartMessage(root.querySelector("#scan-dp"), text);
     root.querySelector("#scan-dp-legend").replaceChildren();
   }
-  var wanted = null;
-  function rememberFocus(table) {
-    var _a3;
-    const active = document.activeElement;
-    const row = (_a3 = active == null ? void 0 : active.closest) == null ? void 0 : _a3.call(active, "tr[data-key]");
-    if (row && table.contains(row)) wanted = { id: table.id, key: row.dataset.key };
-    else if ((wanted == null ? void 0 : wanted.id) === table.id && active && active !== document.body) wanted = null;
+  function scanPending(root) {
+    chartPending(root.querySelector("#scan-margin"), PENDING);
+    chartPending(root.querySelector("#scan-dp"), PENDING);
+    if (!root.querySelector("#scan-dp svg")) root.querySelector("#scan-dp-legend").replaceChildren();
   }
-  function restoreFocus(table) {
-    if ((wanted == null ? void 0 : wanted.id) !== table.id) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    for (const tr of table.querySelectorAll("tr[data-key]")) {
-      if (tr.dataset.key === wanted.key) {
-        tr.focus({ preventScroll: true });
-        return;
+  var setText = (node, text) => {
+    if (node.textContent !== text) node.textContent = text;
+  };
+  function pickRow(key, columns) {
+    const tr = el("tr", "clickable");
+    tr.dataset.key = key;
+    const th = el("th");
+    th.scope = "row";
+    const button = el("button", "rowpick");
+    button.type = "button";
+    th.append(button);
+    tr.append(th);
+    for (let i = 0; i < columns - 2; i++) tr.append(el("td"));
+    const verdict = el("td", "text");
+    verdict.append(el("span", "tag"));
+    tr.append(verdict);
+    tr.addEventListener("click", () => {
+      var _a3;
+      return (_a3 = tr._pick) == null ? void 0 : _a3.call(tr);
+    });
+    button.addEventListener("keydown", (e) => {
+      if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+    });
+    return tr;
+  }
+  function markCurrent(tr, current) {
+    tr.classList.toggle("current", current);
+    const th = tr.firstElementChild;
+    if (current && !tr._mark) {
+      tr._mark = [document.createTextNode(" "), el("span", "tag", "현재")];
+      th.append(...tr._mark);
+    } else if (!current && tr._mark) {
+      for (const node of tr._mark) node.remove();
+      tr._mark = null;
+    }
+  }
+  function nameRow(tr, item) {
+    const button = tr.firstElementChild.firstElementChild;
+    setText(button, item.name);
+    if (button.getAttribute("aria-label") !== item.action) button.setAttribute("aria-label", item.action);
+    tr._pick = item.pick;
+  }
+  function fillRow(tr, row) {
+    tr.classList.remove("stale");
+    tr.classList.toggle("dim", !!row.dim);
+    row.cells.forEach((text, i) => setText(tr.children[i + 1], text));
+    const verdict = tr.lastElementChild.firstElementChild;
+    setText(verdict, row.verdict);
+    verdict.classList.toggle("best", !!row.best);
+  }
+  function waitRow(tr) {
+    tr.classList.add("stale");
+    const verdict = tr.lastElementChild.firstElementChild;
+    setText(verdict, PENDING);
+    verdict.classList.remove("best");
+  }
+  function pickTable(table, head, items, currentKey) {
+    const columns = head.join("");
+    if (table._columns !== columns) {
+      const hr = el("tr");
+      for (const t of head) {
+        const th = el("th", null, t);
+        th.scope = "col";
+        hr.append(th);
       }
+      const thead = el("thead");
+      thead.append(hr);
+      table.replaceChildren(thead, el("tbody"));
+      table._columns = columns;
     }
+    const tbody = table.tBodies[0];
+    const keys = new Set(items.map((item) => item.key));
+    const kept = /* @__PURE__ */ new Map();
+    for (const tr of [...tbody.rows]) {
+      const key = tr.dataset.key;
+      if (key !== void 0 && keys.has(key) && !kept.has(key)) kept.set(key, tr);
+      else tr.remove();
+    }
+    let at = tbody.firstElementChild;
+    let waiting = 0;
+    for (const item of items) {
+      const tr = kept.get(item.key) ?? pickRow(item.key, head.length);
+      nameRow(tr, item);
+      if (item.row) fillRow(tr, item.row);
+      else {
+        waitRow(tr);
+        waiting++;
+      }
+      markCurrent(tr, item.key === currentKey);
+      if (tr === at) at = at.nextElementSibling;
+      else tbody.insertBefore(tr, at);
+    }
+    if (waiting) table.setAttribute("aria-busy", "true");
+    else table.removeAttribute("aria-busy");
   }
-  function buttonTable(table, head, rows, pendingText) {
-    rememberFocus(table);
-    table.replaceChildren();
-    const thead = el("thead");
-    const hr = el("tr");
-    for (const t of head) hr.append(el("th", null, t));
-    thead.append(hr);
-    const tbody = el("tbody");
-    for (const r of rows) {
-      const tr = el("tr", "clickable");
-      tr.tabIndex = 0;
-      tr.setAttribute("role", "button");
-      tr.setAttribute("aria-label", r.action);
-      tr.dataset.key = r.key;
-      if (r.current) tr.classList.add("current");
-      if (r.dim) tr.classList.add("dim");
-      const name = el("th", null, r.name);
-      if (r.current) name.append(document.createTextNode(" "), el("span", "tag", "현재"));
-      tr.append(name);
-      for (const text of r.cells) tr.append(el("td", null, text));
-      const verdict = el("td", "text");
-      verdict.append(el("span", "tag" + (r.best ? " best" : ""), r.verdict));
-      tr.append(verdict);
-      tr.addEventListener("click", r.pick);
-      tr.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          r.pick();
-        }
-      });
-      tbody.append(tr);
-    }
-    if (pendingText) {
-      const tr = el("tr", "dim pending");
-      const td = el("td", "text", pendingText);
-      td.colSpan = head.length;
-      tr.append(td);
-      tbody.append(tr);
-    }
-    table.append(thead, tbody);
-    restoreFocus(table);
+  function endTable(table) {
+    for (const tr of table.querySelectorAll("tr.stale")) tr.remove();
+    table.removeAttribute("aria-busy");
   }
   var LIMIT = { thermal: "면적 부족", "pressure-drop": "압력강하 초과", convergence: "수렴 안 됨", pinch: "온도 조건 불가", pressure: "압력 범위 밖", range: "물성 범위 밖", spec: "조건 불가" };
-  function renderCompare(root, rows, best, currentId, pending2, onPick) {
-    buttonTable(
+  var COMPARE_FAILED = "판형 비교를 끝까지 계산하지 못했습니다. 아래 표에는 계산된 판형만 있습니다.";
+  function renderCompare(root, rows, best, currentId, ids, onPick, failed = false) {
+    const note = root.querySelector("#compare-note");
+    note.hidden = !failed;
+    setText(note, failed ? COMPARE_FAILED : "");
+    const done = new Map(rows.map((r) => [r.plate.id, r]));
+    pickTable(
       root.querySelector("#compare-table"),
       ["판형", "판 수", "전열면적 m²", "여유율 %", "고온측 kPa", "저온측 kPa", "U W/m²K", "판정"],
-      rows.map((r) => ({
-        key: r.plate.id,
-        name: r.plate.id,
-        action: `${r.plate.id} 판형 적용`,
-        current: r.plate.id === currentId,
-        dim: !r.found,
-        cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1e3, 1), fx(r.dpCold / 1e3, 1), fx(r.U, 0)] : Array(6).fill("–"),
-        verdict: r.found ? best && r === best ? "최소 면적" : "가능" : LIMIT[r.limiting] ?? "불가",
-        best: !!(r.found && best && r === best),
-        pick: () => onPick(r)
-      })),
-      pending2 > 0 ? `나머지 ${pending2}개 판형 계산 중` : null
+      ids.map((id) => {
+        const r = done.get(id);
+        return {
+          key: id,
+          name: id,
+          action: `${id} 판형 적용`,
+          pick: () => onPick(id),
+          row: r && {
+            dim: !r.found,
+            cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1e3, 1), fx(r.dpCold / 1e3, 1), fx(r.U, 0)] : Array(6).fill("–"),
+            verdict: r.found ? best && r === best ? "최소 면적" : "가능" : LIMIT[r.limiting] ?? "불가",
+            best: !!(r.found && best && r === best)
+          }
+        };
+      }),
+      currentId
     );
   }
+  var ANGLE_STEP = Math.max(...ANGLE_SWEEP.slice(1).map((b, i) => b - ANGLE_SWEEP[i]));
   function nameAngles(rows, subset) {
     const parts = [];
     let run = [];
@@ -5340,8 +5459,12 @@ table.data.plain th {
       run = [];
     };
     for (const r of rows) {
-      if (subset.includes(r)) run.push(r);
-      else flush();
+      if (!subset.includes(r)) {
+        flush();
+        continue;
+      }
+      if (run.length && r.beta - run[run.length - 1].beta > ANGLE_STEP + 1e-9) flush();
+      run.push(r);
     }
     flush();
     return parts.join(", ");
@@ -5352,7 +5475,8 @@ table.data.plain th {
     if (c.mode === "rating") {
       if (!ok.length) return `${c.N}매로는 비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.`;
       if (ok.length === rows.length) return `${c.N}매로 비교한 모든 각이 요구 조건을 만족합니다.`;
-      return `${c.N}매로 요구 조건을 만족하는 각은 ${nameAngles(rows, ok)}입니다.` + (cur && !cur.found ? ` 현재 각 ${angleName(cur.beta)}는 만족하지 못합니다.` : "");
+      const own = !cur || cur.found ? "" : cur.limiting === "convergence" ? ` 현재 각 ${angleName(cur.beta)}는 반복 계산이 수렴하지 않아 판정하지 못했습니다.` : ` 현재 각 ${angleName(cur.beta)}는 만족하지 못합니다.`;
+      return `${c.N}매로 요구 조건을 만족하는 각은 ${nameAngles(rows, ok)}입니다.${own}`;
     }
     if (!ok.length) return "비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.";
     const best = fewestPlates(rows);
@@ -5433,18 +5557,36 @@ table.data.plain th {
     return { main, dp };
   }
   var ANGLE_HINT = "각이 클수록(H 쪽) 열전달과 압력강하가 함께 커집니다. 판 수가 같으면 대체로 각이 작은 쪽이 압력강하가 작고, 큰 쪽이 여유율이 큽니다. M 47.5°는 H판과 L판을 번갈아 겹친 혼합 채널을 두 각의 평균으로 계산한 값입니다.";
-  var ANGLE_HINT_CONDENSER = " 응축 열전달식(Longo)에는 쉐브론 각이 들어 있지 않아, 응축기에서 각에 따라 달라지는 것은 2차 유체측 열전달과 양측 압력강하뿐입니다. 실제로는 각이 클수록 응축 열전달도 좋아지는 경향이 보고되어 있으므로, 여기서는 작은 각이 실제보다 유리하게 나올 수 있습니다.";
+  var ANGLE_HINT_CONDENSER = " 응축 구간의 열전달식(Longo)에는 쉐브론 각이 들어 있지 않습니다. 그래서 응축기에서 각에 따라 달라지는 것은 2차 유체측 열전달과 양측 압력강하, 그리고 냉매측 가운데 과열 증기 구간과 과냉 액 구간(단상식)입니다. 보통 열량의 대부분을 차지하는 응축 구간의 냉매측 열전달은 그대로입니다(혼합냉매는 보정 때문에 조금 달라집니다). 실제로는 각이 클수록 응축 열전달도 좋아지는 경향이 보고되어 있으므로, 여기서는 작은 각이 실제보다 유리하게 나올 수 있습니다.";
   function angleMessage(root, text) {
-    root.querySelector("#angle-note").textContent = "";
+    const note = root.querySelector("#angle-note");
+    note.textContent = "";
+    note.style.minHeight = "";
+    note.classList.remove("pending");
     chartMessage(root.querySelector("#angle-main"), text);
     chartMessage(root.querySelector("#angle-dp"), text);
     root.querySelector("#angle-dp-legend").replaceChildren();
   }
+  function anglePending(root) {
+    root.querySelector("#angle-note").classList.add("pending");
+    chartPending(root.querySelector("#angle-main"), PENDING);
+    chartPending(root.querySelector("#angle-dp"), PENDING);
+    if (!root.querySelector("#angle-dp svg")) root.querySelector("#angle-dp-legend").replaceChildren();
+  }
+  function angleBlank(root) {
+    const note = root.querySelector("#angle-note");
+    const height = note.getBoundingClientRect().height;
+    note.style.minHeight = height > 0 ? `${height}px` : "";
+    note.textContent = "";
+    note.classList.remove("pending");
+    chartMessage(root.querySelector("#angle-main"), PENDING, true);
+    chartMessage(root.querySelector("#angle-dp"), PENDING, true);
+  }
   function angleFailed(root) {
-    var _a3;
-    (_a3 = root.querySelector("#angle-table tr.pending")) == null ? void 0 : _a3.remove();
+    endTable(root.querySelector("#angle-table"));
     angleMessage(root, "쉐브론 각 비교를 계산하지 못했습니다.");
   }
+  var angleKey = (beta) => String(beta);
   function angleTable(c, rows, pending2 = 0) {
     const design = c.mode !== "rating";
     const best = design && !pending2 ? fewestPlates(rows) : [];
@@ -5453,7 +5595,7 @@ table.data.plain th {
       rows: rows.map((r) => {
         const values = r.feasible ? [signed(r.margin * 100, 1), fx(r.dpHot / 1e3, 1), fx(r.dpCold / 1e3, 1), fx(r.U, 0)] : Array(4).fill("–");
         return {
-          key: String(r.beta),
+          key: angleKey(r.beta),
           name: angleName(r.beta),
           current: r.beta === c.beta,
           dim: !r.found,
@@ -5465,22 +5607,34 @@ table.data.plain th {
     };
   }
   var angleSub = (c) => c.mode !== "rating" ? "같은 조건과 판형에서 쉐브론 각만 바꿔 설계한 결과. 점은 현재 각입니다." : `같은 조건과 판 수(${c.N}매)에서 쉐브론 각만 바꿔 계산한 결과. 점은 현재 각입니다.`;
-  function renderAngles(root, c, rows, pending2, onPick) {
+  function renderAngles(root, c, rows, angles, onPick) {
+    const pending2 = angles.length - rows.length;
     root.querySelector("#angle-sub-text").textContent = angleSub(c);
     root.querySelector("#angle-main-cap").textContent = c.mode !== "rating" ? "필요 판 수 (매)" : "전열면적 여유율 (%)";
     root.querySelector("#angle-hint").textContent = ANGLE_HINT + (c.duty === "condenser" ? ANGLE_HINT_CONDENSER : "");
     const table = angleTable(c, rows, pending2);
-    buttonTable(
+    const done = new Map(table.rows.map((t) => [t.key, t]));
+    pickTable(
       root.querySelector("#angle-table"),
       table.head,
-      table.rows.map((t, i) => ({ ...t, action: `쉐브론 각 ${t.name} 적용`, pick: () => onPick(rows[i]) })),
-      pending2 > 0 ? `나머지 ${pending2}개 각 계산 중` : null
+      angles.map((beta) => {
+        const name = angleName(beta);
+        return { key: angleKey(beta), name, action: `쉐브론 각 ${name} 적용`, pick: () => onPick(beta), row: done.get(angleKey(beta)) ?? null };
+      }),
+      angleKey(c.beta)
     );
+    const card = root.querySelector("#angle-card");
+    const sameKind = card._kind === c.mode;
+    card._kind = c.mode;
     if (pending2 > 0) {
-      angleMessage(root, "계산 중");
+      if (sameKind) anglePending(root);
+      else angleBlank(root);
       return;
     }
-    root.querySelector("#angle-note").textContent = angleFinding(c, rows);
+    const note = root.querySelector("#angle-note");
+    note.textContent = angleFinding(c, rows);
+    note.style.minHeight = "";
+    note.classList.remove("pending");
     const spec = angleSpecs(c, rows);
     lineChart(root.querySelector("#angle-main"), spec.main);
     lineChart(root.querySelector("#angle-dp"), { ...spec.dp, legendHost: root.querySelector("#angle-dp-legend") });
@@ -5704,23 +5858,34 @@ table.data.plain th {
       for (const beta of angles) {
         yield;
         angleRows.push(angleRow(c, beta, out.prob));
-        renderAngles(results, c, angleRows, angles.length - angleRows.length, pickAngle);
+        renderAngles(results, c, angleRows, angles, pickAngle);
       }
     } catch (e) {
       console.error(e);
       angleFailed(results);
     }
+    const ids = base.plates.map((p) => p.id);
     const rows = [];
+    let brokeOff = false;
     try {
       for (const plate of base.plates) {
         yield;
         rows.push(designRow(c, plate));
-        renderCompare(results, rows, null, c.plate.id, base.plates.length - rows.length, pickPlate);
+        renderCompare(results, rows, null, c.plate.id, ids, pickPlate);
       }
     } catch (e) {
       console.error(e);
+      brokeOff = true;
     }
-    renderCompare(results, rows, bestRow(rows), c.plate.id, 0, pickPlate);
+    renderCompare(
+      results,
+      rows,
+      bestRow(rows),
+      c.plate.id,
+      rows.map((r) => r.plate.id),
+      pickPlate,
+      brokeOff
+    );
   }
   async function runExtras(gen) {
     const mine = extra;
@@ -5744,27 +5909,57 @@ table.data.plain th {
     extra = null;
     if (!applies) return;
     document.getElementById("scan-sub").textContent = c.mode === "design" ? "같은 조건에서 판 수만 바꾼 결과. 점은 선정된 판 수입니다." : "같은 조건에서 판 수만 바꾼 결과. 점은 입력한 판 수입니다.";
-    scanMessage(results, "계산 중");
-    renderAngles(results, c, [], sweepAngles(c.beta).length, pickAngle);
-    renderCompare(results, [], null, c.plate.id, base.plates.length, pickPlate);
+    scanPending(results);
+    renderAngles(results, c, [], sweepAngles(c.beta), pickAngle);
+    renderCompare(
+      results,
+      [],
+      null,
+      c.plate.id,
+      base.plates.map((p) => p.id),
+      pickPlate
+    );
     extra = { steps: extraSteps(c, out) };
     runExtras(gen);
   }
-  function pickPlate(row) {
-    const rec = base.plateRecords.find((p) => p.id === row.plate.id);
+  function plateCountFor(id) {
+    const plate = base.plates.find((p) => p.id === id);
+    if (!last || !plate) return null;
+    try {
+      return designRow(last.c, plate).N;
+    } catch (e) {
+      console.error(e);
+      return null;
+    }
+  }
+  function pickPlate(id) {
+    const rec = base.plateRecords.find((p) => p.id === id);
     if (!rec) return;
+    const before = JSON.stringify(state);
     state.plate = plateStateFromRecord(rec);
-    if (state.mode !== "design" && row.N) state.N = row.N;
+    if (state.mode !== "design") {
+      const N = plateCountFor(id);
+      if (N) state.N = N;
+    }
+    if (JSON.stringify(state) === before) {
+      toast(`${rec.id} 판형은 이미 적용되어 있습니다.`);
+      return;
+    }
     fillValues(form, state);
     toast(`${rec.id} 판형을 적용했습니다.`);
     recompute();
   }
-  function pickAngle(row) {
-    state.betaSel = Object.keys(CHEVRON_PRESETS).find((k) => CHEVRON_PRESETS[k] === row.beta) ?? "custom";
-    state.beta = row.beta;
+  function pickAngle(beta) {
+    const before = JSON.stringify(state);
+    state.betaSel = Object.keys(CHEVRON_PRESETS).find((k) => CHEVRON_PRESETS[k] === beta) ?? "custom";
+    state.beta = beta;
+    if (JSON.stringify(state) === before) {
+      toast(`쉐브론 각 ${angleName(beta)}는 이미 적용되어 있습니다.`);
+      return;
+    }
     showCustomAngle(form, state);
     fillValues(form, state);
-    toast(`쉐브론 각 ${angleName(row.beta)}를 적용했습니다.`);
+    toast(`쉐브론 각 ${angleName(beta)}를 적용했습니다.`);
     recompute();
   }
   var isDiscrete = (el3) => el3.tagName === "SELECT" || el3.type === "radio" || el3.type === "checkbox";
@@ -5873,13 +6068,14 @@ table.data.plain th {
     clone.classList.remove("stale");
     clone.querySelectorAll(".tooltip, #banner, [hidden]").forEach((n) => n.remove());
     clone.querySelectorAll("[tabindex]").forEach((n) => n.removeAttribute("tabindex"));
-    clone.querySelectorAll("tr.clickable").forEach((n) => n.classList.remove("clickable"));
     clone.querySelectorAll("details").forEach((d) => {
       d.open = d.id === "method" || d.id === "basis-card";
     });
     clone.querySelectorAll(".pick-hint").forEach((n) => n.remove());
-    clone.querySelectorAll('tr[role="button"]').forEach((n) => {
-      for (const a of ["role", "aria-label", "data-key"]) n.removeAttribute(a);
+    clone.querySelectorAll("button.rowpick").forEach((b) => b.replaceWith(b.textContent));
+    clone.querySelectorAll("tr.clickable").forEach((n) => {
+      n.classList.remove("clickable");
+      n.removeAttribute("data-key");
     });
     const date = ((_a3 = last == null ? void 0 : last.vm.title.find(([k]) => k === "계산일")) == null ? void 0 : _a3[1]) ?? "";
     const css = collectCss().replace(/<\/style/gi, "<\\/style");

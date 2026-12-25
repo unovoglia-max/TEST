@@ -120,6 +120,8 @@ export function readCfb(buf) {
             ? []
             : chain(e.start, nextMini, miniFat.length / 4).map((k) => ({ at: miniAt(k), len: MINI }));
       if (pieces.reduce((a, p) => a + p.len, 0) < e.size) fail(`stream ${e.name} is shorter than its size`);
+      // two streams of one name: a reader would see one of them and Windows perhaps the other
+      if (streams.has(prefix + e.name)) fail(`two streams are named ${JSON.stringify(prefix + e.name)}`);
       streams.set(prefix + e.name, {
         size: e.size,
         data: bytes(pieces, e.size),
@@ -246,8 +248,10 @@ export function readMsi(buf) {
   const streams = new Map();
   for (const [name, s] of cfb.streams) {
     const decoded = decodeStreamName(name);
-    if (decoded.startsWith(TABLE_MARK)) raw.set(decoded.slice(1), s.data);
-    else streams.set(decoded, s.data);
+    const into = decoded.startsWith(TABLE_MARK) ? raw : streams;
+    const key = decoded.startsWith(TABLE_MARK) ? decoded.slice(1) : decoded;
+    if (into.has(key)) throw new Error(`installer database: two streams are named ${JSON.stringify(key)}`);
+    into.set(key, s.data);
   }
   const need = (name) => {
     if (!raw.has(name)) throw new Error(`installer database: no ${name}`);
@@ -279,6 +283,7 @@ export function readMsi(buf) {
 
   const tableNames = [];
   for (let at = 0, t = need('_Tables'); at + ref <= t.length; at += ref) tableNames.push(text(t, at));
+  if (new Set(tableNames).size !== tableNames.length) throw new Error('installer database: a table is listed twice');
   const cols = need('_Columns');
   const n = cols.length / (2 * ref + 4);
   if (!Number.isInteger(n)) throw new Error('installer database: _Columns has a broken length');
@@ -342,7 +347,8 @@ export function fileHashParts(data) {
 
 // ── cabinet ──────────────────────────────────────────────────────────────────
 
-function cabChecksum(b, seed) {
+/** The checksum of a data block of a cabinet (of its bytes, then of the two lengths in front of them). */
+export function cabChecksum(b, seed) {
   let sum = seed;
   const words = b.length >> 2;
   for (let i = 0; i < words; i++) sum ^= b.readUInt32LE(4 * i);
@@ -382,11 +388,13 @@ export function readCab(buf) {
   }
   if (flags & 3) fail('a cabinet that continues in another file');
   let checked = 0;
+  let blockCount = 0;
   const compression = [];
   const contents = [];
   for (let f = 0; f < folders; f++) {
     const start = buf.readUInt32LE(at);
     const blocks = buf.readUInt16LE(at + 4);
+    blockCount += blocks;
     const type = buf.readUInt16LE(at + 6) & 0x0f;
     at += 8 + folderReserve;
     if (type !== 0 && type !== 1) fail(`compression ${type} is not read here`);
@@ -433,16 +441,22 @@ export function readCab(buf) {
     });
     p = end + 1;
   }
-  return { files, compression, checked };
+  return { files, compression, checked, blocks: blockCount };
 }
 
 // ── shortcut file ────────────────────────────────────────────────────────────
 
-/** What a .lnk file points to: { target, name, relativePath, workingDir, arguments, icon, iconIndex }. */
+/**
+ * What a .lnk file points to: { target, targetName, name, relativePath, workingDir, arguments, icon, iconIndex }.
+ * target is null where the file gives the path only in the code page of the machine that wrote it
+ * and the path has letters outside ASCII (a user folder with a Korean name, say): this reader does
+ * not guess code pages. targetName, the file name at the end of the path, is still given then if
+ * it is ASCII, and the other texts of the file are Unicode.
+ */
 export function readLnk(buf) {
   if (buf.readUInt32LE(0) !== 0x4c || guid(buf.subarray(4, 20)) !== '{00021401-0000-0000-C000-000000000046}') throw new Error('not a shortcut file');
   const flags = buf.readUInt32LE(0x14);
-  const out = { target: null, iconIndex: buf.readInt32LE(0x38) };
+  const out = { target: null, targetName: null, iconIndex: buf.readInt32LE(0x38) };
   let at = 0x4c;
   if (flags & 1) at += 2 + buf.readUInt16LE(at); // the target as a list of shell items
   if (flags & 2) {
@@ -452,12 +466,17 @@ export function readLnk(buf) {
       let end = from;
       if (wide) while (buf.readUInt16LE(end) !== 0) end += 2;
       else while (buf[end] !== 0) end++;
-      return buf.toString(wide ? 'utf16le' : 'latin1', from, end);
+      return buf.subarray(from, end);
     };
     if (buf.readUInt32LE(at + 8) & 1) {
-      const base = headerSize >= 0x24 ? zeroEnded(at + buf.readUInt32LE(at + 28), true) : zeroEnded(at + buf.readUInt32LE(at + 16), false);
-      const rest = headerSize >= 0x24 ? zeroEnded(at + buf.readUInt32LE(at + 32), true) : zeroEnded(at + buf.readUInt32LE(at + 24), false);
-      out.target = base + rest;
+      if (headerSize >= 0x24) out.target = zeroEnded(at + buf.readUInt32LE(at + 28), true).toString('utf16le') + zeroEnded(at + buf.readUInt32LE(at + 32), true).toString('utf16le');
+      else {
+        const bytes = Buffer.concat([zeroEnded(at + buf.readUInt32LE(at + 16), false), zeroEnded(at + buf.readUInt32LE(at + 24), false)]);
+        const tail = bytes.subarray(bytes.lastIndexOf(0x5c) + 1);
+        if (bytes.every((b) => b < 0x80)) out.target = bytes.toString('latin1');
+        else if (tail.every((b) => b < 0x80)) out.targetName = tail.toString('latin1');
+      }
+      if (out.target !== null) out.targetName = out.target.slice(out.target.lastIndexOf('\\') + 1);
     }
     at += size;
   }

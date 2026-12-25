@@ -106,6 +106,8 @@ export function valueAxis(values, { include = [], floor, refs = [] } = {}) {
  */
 export function lineChart(host, spec) {
   host._chart?.destroy();
+  host.classList.remove('pending');
+  host.style.minHeight = '';
   host.replaceChildren();
   spec.legendHost?.replaceChildren();
 
@@ -416,9 +418,36 @@ export function lineChart(host, spec) {
   };
 }
 
-/** Message in place of a chart (while a scan is running, or when it does not apply). */
-export function chartMessage(host, text) {
+/**
+ * Message in place of a chart (when it does not apply, could not be calculated, or is being
+ * calculated). With keepRoom the message takes the room the chart had, for a chart that is about
+ * to be drawn again: what lies below it then stays where it is.
+ */
+export function chartMessage(host, text, keepRoom = false) {
+  const height = keepRoom ? host.getBoundingClientRect().height : 0;
   host._chart?.destroy();
   host._chart = null;
+  host.classList.remove('pending');
+  host.style.minHeight = height > 0 ? `${height}px` : '';
   host.replaceChildren(html('p', 'empty', text));
+}
+
+/**
+ * A chart that is being calculated anew. The drawing of the result before stays under the message,
+ * greyed, so that the card keeps its height and what lies below it does not jump; where nothing
+ * has been drawn yet the message stands alone.
+ */
+export function chartPending(host, text) {
+  if (!host.querySelector('svg')) {
+    // a message is there already: it keeps the room it has (which may be the room of a chart, see chartMessage)
+    chartMessage(host, text, true);
+    return;
+  }
+  host.classList.add('pending');
+  let note = host.querySelector('p.busy');
+  if (!note) {
+    note = html('p', 'busy');
+    host.append(note);
+  }
+  note.textContent = text;
 }

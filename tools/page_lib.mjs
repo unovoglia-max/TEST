@@ -170,19 +170,34 @@ export function readAngleCard() {
     caption: text(q('#angle-main-cap')),
     hint: text(q('#angle-hint')),
     head: [...card.querySelectorAll('#angle-table thead th')].map(text),
-    rows: [...card.querySelectorAll('#angle-table tbody tr')].map((tr) => ({
-      key: tr.dataset.key ?? null,
-      pending: tr.classList.contains('pending'),
-      current: tr.classList.contains('current'),
-      dim: tr.classList.contains('dim'),
-      best: !!tr.querySelector('.tag.best'),
-      role: tr.getAttribute('role'),
-      tabIndex: tr.tabIndex,
-      label: tr.getAttribute('aria-label'),
-      name: text(tr.querySelector('th')),
-      cells: [...tr.querySelectorAll('td')].map(text),
+    headScopes: [...card.querySelectorAll('#angle-table thead th')].map((th) => th.getAttribute('scope')),
+    busy: q('#angle-table').getAttribute('aria-busy'),
+    notePending: q('#angle-note').classList.contains('pending'),
+    rows: [...card.querySelectorAll('#angle-table tbody tr')].map((tr) => {
+      const buttons = [...tr.querySelectorAll('button')];
+      const b = buttons[0];
+      return {
+        key: tr.dataset.key ?? null,
+        stale: tr.classList.contains('stale'),
+        current: tr.classList.contains('current'),
+        dim: tr.classList.contains('dim'),
+        best: !!tr.querySelector('.tag.best'),
+        // a row is a row of the table; what can be pressed is one button in its first cell
+        role: tr.getAttribute('role'),
+        tabindex: tr.getAttribute('tabindex'),
+        scope: tr.querySelector('th')?.getAttribute('scope') ?? null,
+        buttons: buttons.length,
+        button: b ? { text: text(b), label: b.getAttribute('aria-label'), type: b.getAttribute('type'), disabled: b.disabled, inHead: b.parentElement === tr.firstElementChild } : null,
+        name: text(tr.querySelector('th')),
+        cells: [...tr.querySelectorAll('td')].map(text),
+      };
+    }),
+    charts: ['#angle-main', '#angle-dp'].map((s) => ({
+      drawn: !!q(`${s} svg`),
+      pending: q(s).classList.contains('pending') || !!q(`${s} p.busy`),
+      message: text(q(`${s} p.empty`)),
+      label: q(`${s} svg`)?.getAttribute('aria-label') ?? null,
     })),
-    charts: ['#angle-main', '#angle-dp'].map((s) => ({ drawn: !!q(`${s} svg`), message: text(q(`${s} p.empty`)), label: q(`${s} svg`)?.getAttribute('aria-label') ?? null })),
     legend: [...q('#angle-dp-legend').querySelectorAll('.legend-item b')].map(text),
   };
 }
@@ -218,8 +233,13 @@ export async function angleProblems(stateJson, shown) {
     const s = shown.rows[i];
     if (!s) return;
     same(`row ${t.name}`, { key: s.key, name: s.name, cells: s.cells, current: s.current, dim: s.dim, best: s.best }, { key: t.key, name: t.name + (t.current ? ' 현재' : ''), cells: [...t.cells, t.verdict], current: t.current, dim: t.dim, best: t.best });
-    if (s.role !== 'button' || s.tabIndex !== 0 || s.label !== `쉐브론 각 ${t.name} 적용`) problems.push(`row ${t.name} is not a labelled button: ${s.role}, ${s.tabIndex}, ${s.label}`);
+    if (s.role !== null || s.tabindex !== null || s.scope !== 'row') problems.push(`row ${t.name} is not a plain table row with a row heading: role ${s.role}, tabindex ${s.tabindex}, scope ${s.scope}`);
+    const b = s.button;
+    if (s.buttons !== 1 || !b || b.text !== t.name || b.label !== `쉐브론 각 ${t.name} 적용` || b.type !== 'button' || b.disabled || !b.inHead) problems.push(`row ${t.name} does not have its one button: ${s.buttons} ${JSON.stringify(b)}`);
+    if (s.stale) problems.push(`row ${t.name} still shows the numbers of the result before`);
   });
+  if (shown.headScopes.some((x) => x !== 'col')) problems.push(`column headings without scope: ${shown.headScopes.join(' ')}`);
+  if (shown.busy !== null || shown.notePending || shown.charts.some((ch) => ch.pending)) problems.push(`the card still says it is being calculated: busy ${shown.busy}, finding ${shown.notePending}, charts ${shown.charts.map((ch) => ch.pending).join(' ')}`);
   if (shown.rows.filter((r) => r.current).length !== 1) problems.push(`${shown.rows.filter((r) => r.current).length} rows are marked as the present angle`);
   // the charts: drawn when there is something to plot, a sentence otherwise
   const plotted = rows.filter((r) => (c.mode === 'rating' ? r.feasible : r.found)).length;
@@ -233,6 +253,161 @@ export async function angleProblems(stateJson, shown) {
   const all = [shown.sub, shown.note, shown.hint, ...shown.head, ...shown.rows.flatMap((r) => [r.name, ...r.cells])].join(' | ');
   if (BAD_TEXT.test(all)) problems.push(`broken text in the angle card: ${(all.match(/.{0,30}(NaN|undefined|Infinity|∞|\[object|null).{0,30}/) || [''])[0]}`);
   return { applies, problems, rows, c, out };
+}
+
+/**
+ * Whether the page was left unscrolled by a key press between two readings { y: scroll position,
+ * at: place of the focused element in the document }. The result that the key press brought may be
+ * longer or shorter above that element; a browser that keeps what is on screen in place then moves
+ * the scroll position by exactly as much, and that is not the key scrolling the page.
+ */
+export const spaceDidNotScroll = (before, after) => Math.abs(after.y - before.y) < 2 || Math.abs(after.y - before.y - (after.at - before.at)) < 2;
+
+/**
+ * Real key presses and mouse buttons on the rows of the angle comparison, which a script inside
+ * the page cannot make: Enter and Space on the button of a row, a key that is held down, Tab while
+ * the table is being calculated anew, a mouse button that stays down while every row gets new
+ * numbers, two clicks in a row, and where the keyboard focus is afterwards.
+ * The page must show the angle comparison of a design at H 65° with the nine angles of the sweep
+ * and nothing else in the way; it is left like that. Returns [{ what, ok, detail }].
+ */
+export async function rowInputChecks(page, settle = () => settled(page)) {
+  const out = [];
+  const say = (what, ok, detail = '') => out.push({ what, ok: !!ok, detail: String(detail ?? '') });
+  const engine = page.context().browser()?.browserType().name() ?? '';
+  const state = async () => JSON.parse(await storedState(page));
+  const focus = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      const row = a && a.closest ? a.closest('tr[data-key]') : null;
+      return row && a.tagName === 'BUTTON' ? row.dataset.key : (a && (a.id || a.tagName)) || null;
+    });
+  const button = (key) => page.locator(`#angle-table tbody tr[data-key="${key}"] th button`);
+  const cell = (key, n = 1) => page.locator(`#angle-table tbody tr[data-key="${key}"] td`).nth(n);
+  const rest = async () => {
+    await page.waitForTimeout(300);
+    await settle();
+  };
+  await page.evaluate(() => {
+    window.__toasts = [];
+    window.__busy = 0;
+    const toast = document.getElementById('toast');
+    new MutationObserver(() => window.__toasts.push(toast.textContent)).observe(toast, { childList: true, characterData: true, subtree: true });
+    const table = document.getElementById('angle-table');
+    new MutationObserver(() => {
+      if (table.getAttribute('aria-busy') === 'true') window.__busy++;
+    }).observe(table, { attributes: true, attributeFilter: ['aria-busy'] });
+    for (const tr of document.querySelectorAll('#angle-table tbody tr[data-key], #compare-table tbody tr[data-key]')) tr.__kept = true;
+  });
+  const toasts = () => page.evaluate(() => window.__toasts.splice(0));
+  const began = () => page.evaluate(() => window.__busy);
+  const start = await state();
+  if (start.beta !== 65 || start.mode !== 'design') say('the page is at the angle H 65° of a design', false, `${start.mode} ${start.beta}`);
+
+  // Enter on the button of a row
+  await button('45').focus();
+  await page.keyboard.press('Enter');
+  await rest();
+  say('Enter on the 45° row applies it', (await state()).beta === 45, (await state()).beta);
+  say('Enter: the focus stays on that row', (await focus()) === '45', await focus());
+  let said = await toasts();
+  say('Enter: one message', said.length === 1 && said[0] === '쉐브론 각 45°를 적용했습니다.', said.join(' / '));
+
+  // Tab while the table is being calculated anew goes to the next row, not out of the card.
+  // (Safari on a Mac walks through buttons with Option+Tab unless its keyboard navigation is switched on.)
+  await button('50').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(150);
+  let tab = 'Tab';
+  await page.keyboard.press(tab);
+  if (engine === 'webkit' && (await focus()) !== '55') {
+    tab = 'Alt+Tab';
+    await button('50').focus();
+    await page.keyboard.press(tab);
+  }
+  say(`${tab} right after Enter goes to the next row`, (await focus()) === '55', await focus());
+  await page.keyboard.press(`Shift+${tab}`);
+  say(`Shift+${tab} goes back`, (await focus()) === '50', await focus());
+  await rest();
+  say('Enter on the 50° row applies it', (await state()).beta === 50, (await state()).beta);
+  await toasts();
+
+  // a key that is held down applies the row once
+  await button('60').focus();
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.down('Enter');
+    await page.waitForTimeout(70);
+  }
+  await page.keyboard.up('Enter');
+  await rest();
+  said = await toasts();
+  say('Enter held down applies the row once', said.length === 1 && (await state()).beta === 60, `${said.length} messages: ${said.join(' / ')}`);
+  // Space, held as well; the page does not scroll
+  await button('35').focus();
+  const where = () => page.evaluate(() => ({ y: window.scrollY, at: window.scrollY + document.activeElement.getBoundingClientRect().top }));
+  const w1 = await where();
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.down(' ');
+    await page.waitForTimeout(70);
+  }
+  await page.keyboard.up(' ');
+  await rest();
+  said = await toasts();
+  say('Space applies the row once', said.length === 1 && (await state()).beta === 35, `${said.length} messages: ${said.join(' / ')}`);
+  const w2 = await where();
+  say('Space does not scroll the page', spaceDidNotScroll(w1, w2), JSON.stringify([w1, w2]));
+
+  // a mouse button that goes down on a row, stays down while the whole table is calculated anew, and is let go
+  {
+    const box = await cell('40').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const before = await began();
+    await page.mouse.down();
+    // the same inputs once more: everything is calculated again and nothing above the table changes
+    await page.evaluate(() => document.querySelector('#f-margin').dispatchEvent(new Event('input', { bubbles: true })));
+    const anew = await page.waitForFunction((n) => window.__busy > n, before, { timeout: 15000, polling: 20 }).then(() => true, () => false);
+    await rest();
+    const still = (await state()).beta;
+    await page.mouse.up();
+    await rest();
+    say('a row pressed before the table is calculated anew and let go after it is applied', anew && still === 35 && (await state()).beta === 40, `calculated anew: ${anew}, angle before the button came up ${still}, after ${(await state()).beta}`);
+  }
+  await toasts();
+  // two clicks in a row, the second while the table is being calculated for the first
+  await cell('30').click();
+  await cell('55').click();
+  await rest();
+  said = await toasts();
+  say('two clicks in a row are both applied, the second one last', (await state()).beta === 55 && said.join('|') === '쉐브론 각 L 30°를 적용했습니다.|쉐브론 각 55°를 적용했습니다.', `${(await state()).beta}: ${said.join(' / ')}`);
+  // a click on the row that is applied says so and starts no calculation
+  {
+    const before = await began();
+    await cell('55').click();
+    await page.waitForTimeout(600);
+    said = await toasts();
+    say('a click on the row that is applied says so and calculates nothing', said.length === 1 && said[0] === '쉐브론 각 55°는 이미 적용되어 있습니다.' && (await began()) === before, `${said.join(' / ')}; calculations started: ${(await began()) - before}`);
+  }
+  // the rows are the elements they were before all this
+  const kept = await page.evaluate(() => {
+    const rows = (id) => [...document.querySelectorAll(`#${id} tbody tr`)];
+    return { angle: rows('angle-table').length, same: [...rows('angle-table'), ...rows('compare-table')].every((tr) => tr.__kept === true && tr.dataset.key !== undefined) };
+  });
+  say('the rows of both tables are still the same elements', kept.same && kept.angle === 9, JSON.stringify(kept));
+  // the focus is not put back on a row the user has left while the table was being calculated
+  {
+    await button('45').focus();
+    const before = await began();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((n) => window.__busy > n, before, { timeout: 15000, polling: 20 }).catch(() => {});
+    await page.locator('#f-margin').focus();
+    await rest();
+    say('the focus stays where the user moved it while the table was being calculated', (await focus()) === 'f-margin' && (await state()).beta === 45, `${await focus()} ${(await state()).beta}`);
+  }
+  await cell('65').click();
+  await rest();
+  const end = await state();
+  say('back at the angle of the start', end.beta === 65 && end.betaSel === 'H' && JSON.stringify({ ...end, beta: 0, betaSel: '' }) === JSON.stringify({ ...start, beta: 0, betaSel: '' }), JSON.stringify([end.betaSel, end.beta]));
+  return out;
 }
 
 /**

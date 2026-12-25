@@ -2,9 +2,9 @@
 // page, the chart specifications and the plain-text report.
 
 import { fx, sig, signed, degC, CAPACITY_UNITS } from './units.js';
-import { lineChart, chartMessage } from './charts.js';
+import { lineChart, chartMessage, chartPending } from './charts.js';
 import { VERSION, PROGRAM } from './version.js';
-import { candidateCounts, fewestPlates } from '../core/design.js';
+import { candidateCounts, fewestPlates, ANGLE_SWEEP } from '../core/design.js';
 import { CHEVRON_PRESETS } from './state.js';
 
 const DUTY = { evaporator: '증발기', condenser: '응축기', liquid: '액–액' };
@@ -564,111 +564,202 @@ export function renderScan(root, c, out, points) {
   lineChart(root.querySelector('#scan-dp'), { ...spec.dp, legendHost: root.querySelector('#scan-dp-legend') });
 }
 
+/** What a card says while its numbers are being calculated. */
+const PENDING = '계산 중';
+
+/** A sentence in place of the two charts of the scan: it could not be calculated. */
 export function scanMessage(root, text) {
   chartMessage(root.querySelector('#scan-margin'), text);
   chartMessage(root.querySelector('#scan-dp'), text);
   root.querySelector('#scan-dp-legend').replaceChildren();
 }
 
-// ── tables whose rows are buttons ────────────────────────────
-
-// Such a table is drawn again whenever its numbers change, which removes the row that has the
-// keyboard focus. `wanted` remembers that row, so that it has the focus again once it is back.
-let wanted = null; // { id: table id, key: row key }
-
-function rememberFocus(table) {
-  const active = document.activeElement;
-  const row = active?.closest?.('tr[data-key]');
-  if (row && table.contains(row)) wanted = { id: table.id, key: row.dataset.key };
-  // the focus has moved elsewhere since: that row is no longer wanted
-  else if (wanted?.id === table.id && active && active !== document.body) wanted = null;
+/** The scan is being calculated anew: the charts of the result before stay, greyed, until it is there. */
+export function scanPending(root) {
+  chartPending(root.querySelector('#scan-margin'), PENDING);
+  chartPending(root.querySelector('#scan-dp'), PENDING);
+  if (!root.querySelector('#scan-dp svg')) root.querySelector('#scan-dp-legend').replaceChildren();
 }
 
-function restoreFocus(table) {
-  if (wanted?.id !== table.id) return;
-  const active = document.activeElement;
-  if (active && active !== document.body) return;
-  for (const tr of table.querySelectorAll('tr[data-key]')) {
-    if (tr.dataset.key === wanted.key) {
-      tr.focus({ preventScroll: true });
-      return;
-    }
+// ── comparison tables whose rows can be picked ───────────────
+//
+// A table has all its rows as soon as it is known which they are, and a row is made once and then
+// kept: when its numbers come, its cells are rewritten in place. So the row under the pointer and
+// the button with the keyboard focus stay the same elements while a comparison is calculated anew,
+// the table keeps its height, and a row can be pressed at any time. Until a row has been
+// calculated it is greyed ("stale") and says so in its last cell; the numbers it showed for the
+// result before stay until then. What pressing a row does depends on what the row stands for (an
+// angle, a plate), never on those numbers.
+//
+// The row is an ordinary table row, so that its cells are read with their column headings. What
+// can be operated is a button in its first cell; a click anywhere in the row does the same.
+
+const setText = (node, text) => {
+  if (node.textContent !== text) node.textContent = text;
+};
+
+function pickRow(key, columns) {
+  const tr = el('tr', 'clickable');
+  tr.dataset.key = key;
+  const th = el('th');
+  th.scope = 'row';
+  const button = el('button', 'rowpick');
+  button.type = 'button';
+  th.append(button);
+  tr.append(th);
+  for (let i = 0; i < columns - 2; i++) tr.append(el('td'));
+  const verdict = el('td', 'text');
+  verdict.append(el('span', 'tag'));
+  tr.append(verdict);
+  // Enter or Space on the button is a click on it, which arrives here as well
+  tr.addEventListener('click', () => tr._pick?.());
+  // a key that is held down applies the row once, not over and over
+  button.addEventListener('keydown', (e) => {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+  });
+  return tr;
+}
+
+/** Marks a row as the one of the case on screen, or takes the mark away. */
+function markCurrent(tr, current) {
+  tr.classList.toggle('current', current);
+  const th = tr.firstElementChild;
+  if (current && !tr._mark) {
+    tr._mark = [document.createTextNode(' '), el('span', 'tag', '현재')];
+    th.append(...tr._mark);
+  } else if (!current && tr._mark) {
+    for (const node of tr._mark) node.remove();
+    tr._mark = null;
   }
+}
+
+/** What a row stands for: the text and the accessible name of its button, and what pressing it does. */
+function nameRow(tr, item) {
+  const button = tr.firstElementChild.firstElementChild;
+  setText(button, item.name);
+  if (button.getAttribute('aria-label') !== item.action) button.setAttribute('aria-label', item.action);
+  tr._pick = item.pick;
+}
+
+/** The numbers of a row that has been calculated. */
+function fillRow(tr, row) {
+  tr.classList.remove('stale');
+  tr.classList.toggle('dim', !!row.dim);
+  row.cells.forEach((text, i) => setText(tr.children[i + 1], text));
+  const verdict = tr.lastElementChild.firstElementChild;
+  setText(verdict, row.verdict);
+  verdict.classList.toggle('best', !!row.best);
+}
+
+/** A row that is not calculated yet: its last cell says so, and the numbers it showed before stay, greyed. */
+function waitRow(tr) {
+  tr.classList.add('stale');
+  const verdict = tr.lastElementChild.firstElementChild;
+  setText(verdict, PENDING);
+  verdict.classList.remove('best');
 }
 
 /**
- * A comparison table. Each row is a button that applies what it shows.
- * rows: [{ key, name, action (accessible name), current, dim, cells: string[], verdict, best, pick() }]
- * pendingText: a last line for the rows that are still being calculated, or null.
+ * A comparison table whose rows apply what they stand for.
+ * items: every row of the table, in order: { key, name, action (the accessible name of its button),
+ *        pick(), row: null while it is not calculated yet, else { dim, cells: string[], verdict, best } }
+ * currentKey: the row of the case on screen
+ * The table has all its rows from the start and keeps the elements of the rows it had, so that
+ * nothing moves while the numbers come in and a row can be pressed at any time.
  */
-function buttonTable(table, head, rows, pendingText) {
-  rememberFocus(table);
-  table.replaceChildren();
-  const thead = el('thead');
-  const hr = el('tr');
-  for (const t of head) hr.append(el('th', null, t));
-  thead.append(hr);
-  const tbody = el('tbody');
-  for (const r of rows) {
-    const tr = el('tr', 'clickable');
-    tr.tabIndex = 0;
-    tr.setAttribute('role', 'button');
-    tr.setAttribute('aria-label', r.action);
-    tr.dataset.key = r.key;
-    if (r.current) tr.classList.add('current');
-    if (r.dim) tr.classList.add('dim');
-    const name = el('th', null, r.name);
-    if (r.current) name.append(document.createTextNode(' '), el('span', 'tag', '현재'));
-    tr.append(name);
-    for (const text of r.cells) tr.append(el('td', null, text));
-    const verdict = el('td', 'text');
-    verdict.append(el('span', 'tag' + (r.best ? ' best' : ''), r.verdict));
-    tr.append(verdict);
-    tr.addEventListener('click', r.pick);
-    tr.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        r.pick();
-      }
-    });
-    tbody.append(tr);
+function pickTable(table, head, items, currentKey) {
+  const columns = head.join('\u0001');
+  if (table._columns !== columns) {
+    // other columns: another table
+    const hr = el('tr');
+    for (const t of head) {
+      const th = el('th', null, t);
+      th.scope = 'col';
+      hr.append(th);
+    }
+    const thead = el('thead');
+    thead.append(hr);
+    table.replaceChildren(thead, el('tbody'));
+    table._columns = columns;
   }
-  if (pendingText) {
-    const tr = el('tr', 'dim pending');
-    const td = el('td', 'text', pendingText);
-    td.colSpan = head.length;
-    tr.append(td);
-    tbody.append(tr);
+  const tbody = table.tBodies[0];
+  const keys = new Set(items.map((item) => item.key));
+  const kept = new Map();
+  for (const tr of [...tbody.rows]) {
+    const key = tr.dataset.key;
+    if (key !== undefined && keys.has(key) && !kept.has(key)) kept.set(key, tr);
+    else tr.remove(); // a row the table no longer has
   }
-  table.append(thead, tbody);
-  restoreFocus(table);
+  let at = tbody.firstElementChild;
+  let waiting = 0;
+  for (const item of items) {
+    const tr = kept.get(item.key) ?? pickRow(item.key, head.length);
+    nameRow(tr, item);
+    if (item.row) fillRow(tr, item.row);
+    else {
+      waitRow(tr);
+      waiting++;
+    }
+    markCurrent(tr, item.key === currentKey);
+    if (tr === at) at = at.nextElementSibling;
+    else tbody.insertBefore(tr, at);
+  }
+  if (waiting) table.setAttribute('aria-busy', 'true');
+  else table.removeAttribute('aria-busy');
+}
+
+/** A comparison could not be finished: the rows that were still waiting for their numbers go. */
+function endTable(table) {
+  for (const tr of table.querySelectorAll('tr.stale')) tr.remove();
+  table.removeAttribute('aria-busy');
 }
 
 const LIMIT = { thermal: '면적 부족', 'pressure-drop': '압력강하 초과', convergence: '수렴 안 됨', pinch: '온도 조건 불가', pressure: '압력 범위 밖', range: '물성 범위 밖', spec: '조건 불가' };
 
-/** Plate comparison table. rows may still be filling in; pending = plates not yet calculated. */
-export function renderCompare(root, rows, best, currentId, pending, onPick) {
-  buttonTable(
+const COMPARE_FAILED = '판형 비교를 끝까지 계산하지 못했습니다. 아래 표에는 계산된 판형만 있습니다.';
+
+/**
+ * Plate comparison table. rows are the plates calculated so far; ids names every plate of the
+ * table, in order. best is the row to mark, known once all are there. onPick(id) applies a plate.
+ */
+export function renderCompare(root, rows, best, currentId, ids, onPick, failed = false) {
+  // a comparison that broke off says so: the table then holds only the plates that were calculated
+  const note = root.querySelector('#compare-note');
+  note.hidden = !failed;
+  setText(note, failed ? COMPARE_FAILED : '');
+  const done = new Map(rows.map((r) => [r.plate.id, r]));
+  pickTable(
     root.querySelector('#compare-table'),
     ['판형', '판 수', '전열면적 m²', '여유율 %', '고온측 kPa', '저온측 kPa', 'U W/m²K', '판정'],
-    rows.map((r) => ({
-      key: r.plate.id,
-      name: r.plate.id,
-      action: `${r.plate.id} 판형 적용`,
-      current: r.plate.id === currentId,
-      dim: !r.found,
-      cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1000, 1), fx(r.dpCold / 1000, 1), fx(r.U, 0)] : Array(6).fill('–'),
-      verdict: r.found ? (best && r === best ? '최소 면적' : '가능') : (LIMIT[r.limiting] ?? '불가'),
-      best: !!(r.found && best && r === best),
-      pick: () => onPick(r),
-    })),
-    pending > 0 ? `나머지 ${pending}개 판형 계산 중` : null,
+    ids.map((id) => {
+      const r = done.get(id);
+      return {
+        key: id,
+        name: id,
+        action: `${id} 판형 적용`,
+        pick: () => onPick(id),
+        row: r && {
+          dim: !r.found,
+          cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1000, 1), fx(r.dpCold / 1000, 1), fx(r.U, 0)] : Array(6).fill('–'),
+          verdict: r.found ? (best && r === best ? '최소 면적' : '가능') : (LIMIT[r.limiting] ?? '불가'),
+          best: !!(r.found && best && r === best),
+        },
+      };
+    }),
+    currentId,
   );
 }
 
 // ── chevron-angle comparison ─────────────────────────────────
 
-/** The angles of `subset`, named in the order of `rows`. Three or more neighbours are named as a range. */
+// The widest step between two angles of the comparison: a range is not named across a wider gap.
+const ANGLE_STEP = Math.max(...ANGLE_SWEEP.slice(1).map((b, i) => b - ANGLE_SWEEP[i]));
+
+/**
+ * The angles of `subset`, named in the order of `rows`. Three or more neighbours are named as a
+ * range, but only where no angle between them was left out and none lies further from the next
+ * than the angles of the comparison do: an angle typed in far outside them is named by itself.
+ */
 function nameAngles(rows, subset) {
   const parts = [];
   let run = [];
@@ -678,8 +769,12 @@ function nameAngles(rows, subset) {
     run = [];
   };
   for (const r of rows) {
-    if (subset.includes(r)) run.push(r);
-    else flush();
+    if (!subset.includes(r)) {
+      flush();
+      continue;
+    }
+    if (run.length && r.beta - run[run.length - 1].beta > ANGLE_STEP + 1e-9) flush();
+    run.push(r);
   }
   flush();
   return parts.join(', ');
@@ -692,7 +787,8 @@ export function angleFinding(c, rows) {
   if (c.mode === 'rating') {
     if (!ok.length) return `${c.N}매로는 비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.`;
     if (ok.length === rows.length) return `${c.N}매로 비교한 모든 각이 요구 조건을 만족합니다.`;
-    return `${c.N}매로 요구 조건을 만족하는 각은 ${nameAngles(rows, ok)}입니다.` + (cur && !cur.found ? ` 현재 각 ${angleName(cur.beta)}는 만족하지 못합니다.` : '');
+    const own = !cur || cur.found ? '' : cur.limiting === 'convergence' ? ` 현재 각 ${angleName(cur.beta)}는 반복 계산이 수렴하지 않아 판정하지 못했습니다.` : ` 현재 각 ${angleName(cur.beta)}는 만족하지 못합니다.`;
+    return `${c.N}매로 요구 조건을 만족하는 각은 ${nameAngles(rows, ok)}입니다.${own}`;
   }
   if (!ok.length) return '비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.';
   const best = fewestPlates(rows);
@@ -788,22 +884,52 @@ const ANGLE_HINT =
   '각이 클수록(H 쪽) 열전달과 압력강하가 함께 커집니다. 판 수가 같으면 대체로 각이 작은 쪽이 압력강하가 작고, 큰 쪽이 여유율이 큽니다. ' +
   'M 47.5°는 H판과 L판을 번갈아 겹친 혼합 채널을 두 각의 평균으로 계산한 값입니다.';
 const ANGLE_HINT_CONDENSER =
-  ' 응축 열전달식(Longo)에는 쉐브론 각이 들어 있지 않아, 응축기에서 각에 따라 달라지는 것은 2차 유체측 열전달과 양측 압력강하뿐입니다. ' +
+  ' 응축 구간의 열전달식(Longo)에는 쉐브론 각이 들어 있지 않습니다. 그래서 응축기에서 각에 따라 달라지는 것은 2차 유체측 열전달과 양측 압력강하, ' +
+  '그리고 냉매측 가운데 과열 증기 구간과 과냉 액 구간(단상식)입니다. 보통 열량의 대부분을 차지하는 응축 구간의 냉매측 열전달은 그대로입니다(혼합냉매는 보정 때문에 조금 달라집니다). ' +
   '실제로는 각이 클수록 응축 열전달도 좋아지는 경향이 보고되어 있으므로, 여기서는 작은 각이 실제보다 유리하게 나올 수 있습니다.';
 
-/** A message in place of the finding and the two charts of the angle comparison. */
+/** A sentence in place of the finding and the two charts of the angle comparison. */
 function angleMessage(root, text) {
-  root.querySelector('#angle-note').textContent = '';
+  const note = root.querySelector('#angle-note');
+  note.textContent = '';
+  note.style.minHeight = '';
+  note.classList.remove('pending');
   chartMessage(root.querySelector('#angle-main'), text);
   chartMessage(root.querySelector('#angle-dp'), text);
   root.querySelector('#angle-dp-legend').replaceChildren();
 }
 
-/** The comparison could not be finished: say so, and take away the line that says it is still being calculated. */
+/** The comparison is being calculated anew: the finding and the charts of the result before stay, greyed. */
+function anglePending(root) {
+  root.querySelector('#angle-note').classList.add('pending');
+  chartPending(root.querySelector('#angle-main'), PENDING);
+  chartPending(root.querySelector('#angle-dp'), PENDING);
+  if (!root.querySelector('#angle-dp svg')) root.querySelector('#angle-dp-legend').replaceChildren();
+}
+
+/**
+ * The comparison is being calculated for the other kind of case (a design plots plate counts, a
+ * rating margins): what the result before said does not belong here, so the finding and the
+ * charts are emptied, but they keep the room they took, so that the card does not shrink and grow again.
+ */
+function angleBlank(root) {
+  const note = root.querySelector('#angle-note');
+  const height = note.getBoundingClientRect().height;
+  note.style.minHeight = height > 0 ? `${height}px` : '';
+  note.textContent = '';
+  note.classList.remove('pending');
+  chartMessage(root.querySelector('#angle-main'), PENDING, true);
+  chartMessage(root.querySelector('#angle-dp'), PENDING, true);
+}
+
+/** The comparison could not be finished: say so, and take away what was still waiting for its numbers. */
 export function angleFailed(root) {
-  root.querySelector('#angle-table tr.pending')?.remove();
+  endTable(root.querySelector('#angle-table'));
   angleMessage(root, '쉐브론 각 비교를 계산하지 못했습니다.');
 }
+
+/** The key of the row of an angle. */
+export const angleKey = (beta) => String(beta);
 
 /**
  * The table of an angle comparison as text: { head: [..], rows: [{ key, name, current, dim, cells, verdict, best }] }.
@@ -817,7 +943,7 @@ export function angleTable(c, rows, pending = 0) {
     rows: rows.map((r) => {
       const values = r.feasible ? [signed(r.margin * 100, 1), fx(r.dpHot / 1000, 1), fx(r.dpCold / 1000, 1), fx(r.U, 0)] : Array(4).fill('–');
       return {
-        key: String(r.beta),
+        key: angleKey(r.beta),
         name: angleName(r.beta),
         current: r.beta === c.beta,
         dim: !r.found,
@@ -834,25 +960,40 @@ export const angleSub = (c) =>
   c.mode !== 'rating' ? '같은 조건과 판형에서 쉐브론 각만 바꿔 설계한 결과. 점은 현재 각입니다.' : `같은 조건과 판 수(${c.N}매)에서 쉐브론 각만 바꿔 계산한 결과. 점은 현재 각입니다.`;
 
 /**
- * Chevron-angle comparison of a design or rating case. The table fills in as the rows come
- * (pending = angles not yet calculated); the finding and the two charts follow once all are there.
+ * Chevron-angle comparison of a design or rating case. rows are the angles calculated so far;
+ * angles names every angle of the comparison. The finding and the two charts follow once all are
+ * there; until then those of the result before stay, greyed, unless they showed another quantity.
+ * onPick(beta) applies an angle.
  */
-export function renderAngles(root, c, rows, pending, onPick) {
+export function renderAngles(root, c, rows, angles, onPick) {
+  const pending = angles.length - rows.length;
   root.querySelector('#angle-sub-text').textContent = angleSub(c);
   root.querySelector('#angle-main-cap').textContent = c.mode !== 'rating' ? '필요 판 수 (매)' : '전열면적 여유율 (%)';
   root.querySelector('#angle-hint').textContent = ANGLE_HINT + (c.duty === 'condenser' ? ANGLE_HINT_CONDENSER : '');
   const table = angleTable(c, rows, pending);
-  buttonTable(
+  const done = new Map(table.rows.map((t) => [t.key, t]));
+  pickTable(
     root.querySelector('#angle-table'),
     table.head,
-    table.rows.map((t, i) => ({ ...t, action: `쉐브론 각 ${t.name} 적용`, pick: () => onPick(rows[i]) })),
-    pending > 0 ? `나머지 ${pending}개 각 계산 중` : null,
+    angles.map((beta) => {
+      const name = angleName(beta);
+      return { key: angleKey(beta), name, action: `쉐브론 각 ${name} 적용`, pick: () => onPick(beta), row: done.get(angleKey(beta)) ?? null };
+    }),
+    angleKey(c.beta),
   );
+  // a design plots plate counts, a rating margins: the drawing of the one says nothing in the other
+  const card = root.querySelector('#angle-card');
+  const sameKind = card._kind === c.mode;
+  card._kind = c.mode;
   if (pending > 0) {
-    angleMessage(root, '계산 중');
+    if (sameKind) anglePending(root);
+    else angleBlank(root);
     return;
   }
-  root.querySelector('#angle-note').textContent = angleFinding(c, rows);
+  const note = root.querySelector('#angle-note');
+  note.textContent = angleFinding(c, rows);
+  note.style.minHeight = '';
+  note.classList.remove('pending');
   const spec = angleSpecs(c, rows);
   lineChart(root.querySelector('#angle-main'), spec.main);
   lineChart(root.querySelector('#angle-dp'), { ...spec.dp, legendHost: root.querySelector('#angle-dp-legend') });
