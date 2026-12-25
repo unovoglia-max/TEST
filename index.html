@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BPHE 설계 계산서</title>
+<meta name="claude:search" content="브레이징 판형 열교환기(BPHE) 예비 설계 계산기. 증발기, 응축기, 액-액 열교환 조건과 판 치수를 입력하면 필요한 판 수, 전열면적 여유율, 압력강하를 계산하고 온도-열량 선도와 판 수별 비교 그래프를 그린다. 왼쪽에 입력란, 오른쪽에 계산서 형태의 결과가 놓인 한국어 화면이다. 판형 열교환기 선정 프로그램, plate heat exchanger sizing tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<style>
+/* layout: a calculation sheet. Fixed input column on the left, results sheet on the right,
+   both built on hairline rules; one column under 980px. Colour is kept for the two streams
+   (hot, cold) and for status; controls are drawn in ink. */
+:root {
+  color-scheme: light;
+  --paper: #eceff3;        /* page plane, cool drafting grey */
+  --surface: #ffffff;      /* cards and chart surface */
+  --ink: #14181d;          /* text and controls */
+  --ink-2: #5a6470;        /* secondary text, axis labels */
+  --rule: #d6dbe2;         /* hairlines */
+  --hot: #f47230;          /* hot stream */
+  --cold: #257de0;         /* cold stream */
+  --font-display: "IBM Plex Mono", "D2Coding", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+
+  --surface-2: #f5f7f9;    /* inset fields, table stripes */
+  --rule-strong: #b3bbc6;
+  --aux: #00b894;          /* third data series (margin curve) */
+  --grid: #e6e9ee;
+  --good: #0aac23;
+  --warning: #fbb315;
+  --serious: #f18a59;
+  --critical: #dc3c3d;
+  --good-ink: #006c10;
+  --critical-ink: #b3261e;
+  --on-ink: #ffffff;
+  --shadow: 0 1px 0 rgba(20, 24, 29, 0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0d1014;
+    --surface: #171b20;
+    --ink: #e9edf1;
+    --ink-2: #98a2ad;
+    --rule: #2b3139;
+    --hot: #e76624;
+    --cold: #338ced;
+    --surface-2: #1e2329;
+    --rule-strong: #47505b;
+    --aux: #00a888;
+    --grid: #262c33;
+    --good-ink: #53c556;
+    --critical-ink: #ff8a80;
+    --on-ink: #0d1014;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0d1014;
+  --surface: #171b20;
+  --ink: #e9edf1;
+  --ink-2: #98a2ad;
+  --rule: #2b3139;
+  --hot: #e76624;
+  --cold: #338ced;
+  --surface-2: #1e2329;
+  --rule-strong: #47505b;
+  --aux: #00a888;
+  --grid: #262c33;
+  --good-ink: #53c556;
+  --critical-ink: #ff8a80;
+  --on-ink: #0d1014;
+  --shadow: none;
+}
+</style>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<claude-header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 28 28" width="28" height="28"><rect x="1.5" y="1.5" width="25" height="25" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 9l9 6 9-6M5 15l9 6 9-6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </span>
+    <div class="brand-text">
+      <h1>BPHE 설계 계산서</h1>
+      <p>브레이징 판형 열교환기 예비 선정</p>
+    </div>
+  </div>
+  <div class="tools">
+    <button type="button" class="btn ghost" id="btn-reset">예제값으로 되돌리기</button>
+    <button type="button" class="btn ghost" id="btn-copy">결과 복사</button>
+    <button type="button" class="btn" id="btn-save" hidden>계산서 저장</button>
+  </div>
+</claude-header>
+
+<main class="layout">
+
+  <!-- ───────────────────────── inputs ───────────────────────── -->
+  <form class="inputs" id="inputs" aria-label="설계 조건 입력" autocomplete="off" novalidate>
+
+    <section class="card modes">
+      <div class="field">
+        <span class="label" id="lbl-duty">용도</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-duty">
+          <label><input type="radio" name="duty" id="duty-evaporator" value="evaporator" data-bind="duty" data-structural><span>증발기</span></label>
+          <label><input type="radio" name="duty" id="duty-condenser" value="condenser" data-bind="duty" data-structural><span>응축기</span></label>
+          <label><input type="radio" name="duty" id="duty-liquid" value="liquid" data-bind="duty" data-structural><span>액–액</span></label>
+        </div>
+      </div>
+      <div class="field">
+        <span class="label" id="lbl-mode">계산 모드</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-mode">
+          <label><input type="radio" name="mode" id="mode-design" value="design" data-bind="mode" data-structural><span>설계</span></label>
+          <label><input type="radio" name="mode" id="mode-rating" value="rating" data-bind="mode" data-structural><span>검토</span></label>
+          <label><input type="radio" name="mode" id="mode-performance" value="performance" data-bind="mode" data-structural><span>성능</span></label>
+        </div>
+        <p class="hint" id="mode-hint"></p>
+      </div>
+      <div class="field">
+        <span class="label" id="lbl-flow">유동 배열</span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-flow">
+          <label><input type="radio" name="flow" id="flow-counter" value="counter" data-bind="flow"><span>대향류</span></label>
+          <label><input type="radio" name="flow" id="flow-parallel" value="parallel" data-bind="flow"><span>병류</span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- duty and the two streams are drawn by js/ui/form.js -->
+    <div id="streams" class="stack"></div>
+
+    <section class="card" id="plate-card">
+      <header class="card-head"><h2>판 형상</h2></header>
+      <div class="field">
+        <label class="label" for="f-plate-id">판형</label>
+        <select id="f-plate-id" data-bind="plate.id" data-structural></select>
+        <p class="hint" id="plate-note"></p>
+      </div>
+
+      <div class="sketch-row">
+        <div id="plate-sketch" class="sketch" role="img" aria-label="판 형상과 유동 방향 약도"></div>
+        <dl class="geom-facts" id="geom-facts"></dl>
+      </div>
+
+      <div class="field">
+        <span class="label" id="lbl-beta">쉐브론 각 β <small>유동 방향 기준</small></span>
+        <div class="seg" role="radiogroup" aria-labelledby="lbl-beta">
+          <label><input type="radio" name="betaSel" id="beta-H" value="H" data-bind="betaSel" data-structural><span>H 65°</span></label>
+          <label><input type="radio" name="betaSel" id="beta-M" value="M" data-bind="betaSel" data-structural><span>M 47.5°</span></label>
+          <label><input type="radio" name="betaSel" id="beta-L" value="L" data-bind="betaSel" data-structural><span>L 30°</span></label>
+          <label><input type="radio" name="betaSel" id="beta-custom" value="custom" data-bind="betaSel" data-structural><span>직접</span></label>
+        </div>
+        <div class="inline" id="beta-custom-row" hidden>
+          <input type="number" id="f-beta" data-bind="beta" step="any" min="10" max="80" aria-label="쉐브론 각 직접 입력">
+          <span class="unit">°</span>
+        </div>
+      </div>
+
+      <div class="grid2" id="count-row"></div>
+
+      <details class="sub" id="plate-dims">
+        <summary>판 치수 직접 수정</summary>
+        <div class="grid2">
+          <div class="field"><label class="label" for="f-plate-W">유로 폭 W</label><div class="inline"><input type="number" id="f-plate-W" data-bind="plate.W" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-Lp">포트 중심거리 L<sub>p</sub></label><div class="inline"><input type="number" id="f-plate-Lp" data-bind="plate.Lp" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-Dport">포트 지름</label><div class="inline"><input type="number" id="f-plate-Dport" data-bind="plate.Dport" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-b">프레스 깊이 b</label><div class="inline"><input type="number" id="f-plate-b" data-bind="plate.b" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-pitch">주름 피치 Λ</label><div class="inline"><input type="number" id="f-plate-pitch" data-bind="plate.pitch" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-t">판 두께</label><div class="inline"><input type="number" id="f-plate-t" data-bind="plate.t" data-plate-dim step="any"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-k">판 열전도도</label><div class="inline"><input type="number" id="f-plate-k" data-bind="plate.k" data-plate-dim step="any"><span class="unit">W/m·K</span></div></div>
+          <div class="field"><label class="label" for="f-plate-pMax">설계압력 <small>선택</small></label><div class="inline"><input type="number" id="f-plate-pMax" data-bind="plate.pMax" data-plate-dim step="any" placeholder="미지정"><span class="unit">bar</span></div></div>
+          <div class="field"><label class="label" for="f-plate-Lht">유효 전열길이 <small>선택</small></label><div class="inline"><input type="number" id="f-plate-Lht" data-bind="plate.Lht" data-plate-dim step="any" placeholder="Lp − 포트 지름"><span class="unit">mm</span></div></div>
+          <div class="field"><label class="label" for="f-plate-area">판당 전열면적 <small>선택</small></label><div class="inline"><input type="number" id="f-plate-area" data-bind="plate.area" data-plate-dim step="any" placeholder="자동 계산"><span class="unit">m²</span></div></div>
+          <div class="field"><label class="label" for="f-plate-Nmin">최소 판 수</label><div class="inline"><input type="number" id="f-plate-Nmin" data-bind="plate.Nmin" data-plate-dim step="1" min="3"><span class="unit">매</span></div></div>
+          <div class="field"><label class="label" for="f-plate-Nmax">최대 판 수</label><div class="inline"><input type="number" id="f-plate-Nmax" data-bind="plate.Nmax" data-plate-dim step="1" min="3"><span class="unit">매</span></div></div>
+        </div>
+        <p class="hint">제조사 카탈로그 값이 있으면 판당 전열면적과 치수를 그대로 넣으세요. 값을 바꾸면 판형이 "사용자 정의"로 바뀝니다.</p>
+      </details>
+    </section>
+
+    <details class="card sub-card" id="advanced">
+      <summary><h2>보정과 고급 설정</h2></summary>
+      <div class="grid2">
+        <div class="field"><label class="label" for="f-adv-hHot">열전달 보정 · 고온측</label><div class="inline"><input type="number" id="f-adv-hHot" data-bind="adv.hHot" step="any" min="0.1"><span class="unit">배</span></div></div>
+        <div class="field"><label class="label" for="f-adv-hCold">열전달 보정 · 저온측</label><div class="inline"><input type="number" id="f-adv-hCold" data-bind="adv.hCold" step="any" min="0.1"><span class="unit">배</span></div></div>
+        <div class="field"><label class="label" for="f-adv-dpHot">압력강하 보정 · 고온측</label><div class="inline"><input type="number" id="f-adv-dpHot" data-bind="adv.dpHot" step="any" min="0.1"><span class="unit">배</span></div></div>
+        <div class="field"><label class="label" for="f-adv-dpCold">압력강하 보정 · 저온측</label><div class="inline"><input type="number" id="f-adv-dpCold" data-bind="adv.dpCold" step="any" min="0.1"><span class="unit">배</span></div></div>
+        <div class="field"><label class="label" for="f-adv-xDryout">드라이아웃 시작 건도</label><div class="inline"><input type="number" id="f-adv-xDryout" data-bind="adv.xDryout" step="any" min="0.5" max="1"><span class="unit">–</span></div></div>
+        <div class="field"><label class="label" for="f-adv-outer">바깥 채널</label>
+          <select id="f-adv-outer" data-bind="adv.outer">
+            <option value="auto">자동 (2차 유체)</option>
+            <option value="hot">고온측</option>
+            <option value="cold">저온측</option>
+          </select>
+        </div>
+      </div>
+      <p class="hint">보정계수는 상관식 값에 곱합니다. 제조사 자료나 시험값에 맞출 때 쓰세요. 기본값 1은 상관식 그대로입니다.</p>
+    </details>
+  </form>
+
+  <!-- ───────────────────────── results ───────────────────────── -->
+  <section class="results" id="results" aria-label="계산 결과" aria-live="polite">
+    <div id="banner" class="banner" hidden></div>
+
+    <header class="summary card" id="summary">
+      <div class="summary-main">
+        <p class="eyebrow" id="hero-label">계산 중</p>
+        <p class="hero"><span id="hero-value">–</span><span class="hero-unit" id="hero-unit"></span></p>
+        <p class="hero-sub" id="hero-sub">물성 데이터를 불러오고 있습니다.</p>
+      </div>
+      <div class="summary-side">
+        <span class="pill" id="status-pill" data-state="idle"><span class="pill-dot" aria-hidden="true"></span><span id="status-text">대기</span></span>
+        <dl class="titleblock" id="titleblock"></dl>
+      </div>
+    </header>
+
+    <div class="tiles" id="tiles"></div>
+
+    <section class="card" id="notes-card" hidden>
+      <header class="card-head"><h2>검토 의견</h2></header>
+      <ul class="notes" id="notes"></ul>
+    </section>
+
+    <figure class="card chart-card" id="tq-card">
+      <header class="card-head">
+        <h2>온도–열량 선도</h2>
+        <p class="card-sub">고온측 입구에서 출구까지 누적 열량에 따른 두 유체의 온도</p>
+      </header>
+      <div id="tq-chart" class="chart"></div>
+    </figure>
+
+    <section class="card" id="streams-card">
+      <header class="card-head"><h2>유체별 결과</h2></header>
+      <div class="scroll"><table class="data" id="stream-table"></table></div>
+    </section>
+
+    <section class="card" id="zones-card">
+      <header class="card-head">
+        <h2>구간별 열전달</h2>
+        <p class="card-sub">상변화 지점에서 나눈 구간. 면적 비율이 큰 구간이 크기를 좌우합니다.</p>
+      </header>
+      <div class="scroll"><table class="data" id="zone-table"></table></div>
+    </section>
+
+    <section class="card" id="scan-card">
+      <header class="card-head">
+        <h2>판 수에 따른 변화</h2>
+        <p class="card-sub" id="scan-sub">같은 조건에서 판 수만 바꾼 결과</p>
+      </header>
+      <div class="chart-pair">
+        <figure class="chart-cell"><figcaption>전열면적 여유율 (%)</figcaption><div id="scan-margin" class="chart"></div></figure>
+        <figure class="chart-cell"><figcaption>압력강하 (kPa)<span class="legend" id="scan-dp-legend"></span></figcaption><div id="scan-dp" class="chart"></div></figure>
+      </div>
+    </section>
+
+    <section class="card" id="compare-card">
+      <header class="card-head">
+        <h2>판형 비교</h2>
+        <p class="card-sub">같은 조건을 판형 라이브러리 전체에 설계해 본 결과. 행을 누르면 그 판형을 적용합니다.</p>
+      </header>
+      <div class="scroll"><table class="data" id="compare-table"></table></div>
+    </section>
+
+    <details class="card sub-card" id="basis-card" hidden>
+      <summary><h2>계산 기준</h2></summary>
+      <dl class="facts" id="basis"></dl>
+    </details>
+
+    <details class="card sub-card" id="method">
+      <summary><h2>계산 방법과 한계</h2></summary>
+      <div class="prose">
+        <p>열교환기를 열량 기준으로 36개 이상 구간으로 나누고, 구간마다 국소 물성과 열전달계수로 필요한 면적을 구해 더합니다. 상변화가 시작되고 끝나는 지점은 구간 경계로 잡습니다. 압력강하에 따른 포화온도 변화도 반복 계산에 반영합니다.</p>
+        <table class="data plain">
+          <thead><tr><th>항목</th><th>사용한 식</th><th>확인 상태</th></tr></thead>
+          <tbody>
+            <tr><td>단상 열전달·마찰</td><td>Martin (1996), VDI Heat Atlas 쉐브론 판 상관식</td><td>공개 라이브러리(fluids, ht)의 독립 구현과 수치 일치 확인</td></tr>
+            <tr><td>증발 열전달</td><td>Amalfi 등 (2016). 건도가 드라이아웃 값을 넘으면 증기 단상 값으로 줄임</td><td>식을 옮겨 적은 값과 일치 확인. 원 논문 대조는 하지 못함</td></tr>
+            <tr><td>응축 열전달</td><td>Longo 등 (2015). 중력 지배(Nusselt)와 강제대류 값 중 큰 쪽. 과열 증기 구간은 Webb (1998)</td><td>상수는 문헌 요약으로 확인. 원 논문 대조는 하지 못함</td></tr>
+            <tr><td>2상 마찰 압력강하</td><td>Amalfi 등 (2016) 마찰계수. 응축에도 같은 식을 적용</td><td>불확실도가 가장 큼. 실제와 2배까지 차이 날 수 있음</td></tr>
+            <tr><td>비공비 혼합냉매</td><td>Silver–Bell–Ghaly 보정</td><td>표준 방법</td></tr>
+            <tr><td>포트·기타 압력강하</td><td>포트 동압의 1.5배, 가속 손실, 정수두(증발 상향, 응축 하향)</td><td>관용 근사</td></tr>
+            <tr><td>물성</td><td>CoolProp 8.1 값을 표로 만들어 보간</td><td>표 전 구간에서 원 값과 대조 (포화 물성 0.5 % 이내)</td></tr>
+          </tbody>
+        </table>
+        <ul>
+          <li>공개 상관식의 정확도는 열전달 ±20~30 % 수준이고, 2상 압력강하는 그보다 나쁩니다. 제조사 선정 프로그램 결과와 직접 대조한 적이 없습니다.</li>
+          <li>판형 라이브러리는 실제 제품이 아니라 일반적인 치수로 만든 예시입니다. 실제 판은 주름 형상이 제조사마다 달라 성능이 다릅니다. 카탈로그 값이 있으면 판 치수에 직접 넣고, 보정계수로 맞추세요.</li>
+          <li>R454B, R452B, R513A, R448A, R449A, R454C의 점도·열전도도·표면장력은 순수 성분 값에 혼합 규칙을 적용한 추정값입니다. 전용 모델이 있는 혼합냉매 네 가지로 같은 규칙을 검증했을 때 평균 4~5 %, 임계점 근처에서 최대 20 % 차이가 났습니다.</li>
+          <li>계산하지 않는 것: 냉매 분배기 압력강하, 채널 간 유량 불균일, 다중 패스, 윤활유 영향, 착상, CO₂ 초임계 가스쿨러.</li>
+          <li>이 결과는 예비 설계와 검토에 쓰는 값입니다. 발주 전에는 제조사 선정 결과나 시험으로 확인하세요.</li>
+        </ul>
+      </div>
+    </details>
+
+    <p class="footnote">공개 상관식으로 계산한 예비 설계값입니다. 제조사 선정 결과와 ±20~30 %, 2상 압력강하는 그 이상 차이 날 수 있습니다.</p>
+  </section>
+</main>
+
+<button type="button" class="jump" id="jump" hidden><span id="jump-text">결과 보기</span><span aria-hidden="true"> ↓</span></button>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

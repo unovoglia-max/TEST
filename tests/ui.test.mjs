@@ -1,0 +1,225 @@
+// The glue between the form and the calculation: state -> case -> result -> view model.
+// (The DOM code itself is checked in a browser; these parts are plain functions.)
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { refIndex, secondary, plates, loadAllRefrigerants, rel } from './helpers.mjs';
+import { plateFromRecord } from '../js/core/geometry.js';
+import { defaultState, restoreState, getPath, setPath, plateStateFromRecord } from '../js/ui/state.js';
+import { buildCase, liquidFrom } from '../js/ui/case.js';
+import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, SpecError } from '../js/core/design.js';
+import { describe, textReport, tqSpec } from '../js/ui/results.js';
+import { niceTicks } from '../js/ui/charts.js';
+import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed } from '../js/ui/units.js';
+
+loadAllRefrigerants();
+const base = { index: refIndex, secondary, plateRecords: plates.plates, plates: plates.plates.map(plateFromRecord) };
+const fresh = (edit) => {
+  const s = defaultState(base.plateRecords);
+  edit?.(s);
+  return s;
+};
+
+async function run(state) {
+  const c = await buildCase(state, base);
+  const out = solveCase(c);
+  const notes = assess(c, out);
+  const vm = describe(c, out, notes);
+  return { c, out, notes, vm };
+}
+
+test('every duty and mode opens with a feasible worked example', async () => {
+  for (const duty of ['evaporator', 'condenser', 'liquid']) {
+    for (const mode of ['design', 'rating', 'performance']) {
+      const { c, out, vm } = await run(fresh((s) => Object.assign(s, { duty, mode })));
+      const r = out.result;
+      assert.ok(r.feasible, `${duty}/${mode}: ${r.message}`);
+      assert.equal(vm.feasible, true);
+      assert.equal(vm.tiles.length, 8, 'the tile grid is laid out for eight tiles');
+      assert.ok(vm.streams.length > 15);
+      assert.ok(vm.zones.length >= 1);
+      assert.ok(Math.abs(vm.zones.reduce((a, z) => a + z.Qf, 0) - 1) < 1e-6, 'zone duties add up');
+      assert.ok(Math.abs(vm.zones.reduce((a, z) => a + z.Af, 0) - 1) < 1e-6, 'zone areas add up');
+      if (mode === 'design') assert.ok(out.found, `${duty}: design finds a plate count`);
+      // the sheet records what it was calculated from
+      const basis = Object.fromEntries(vm.basis);
+      assert.equal(basis['판형'], 'G3-530');
+      assert.equal(basis['유로 폭 W'], '236 mm');
+      assert.equal(basis['판 수 · 유효 판'], `${out.N}매 · ${out.N - 2}매`);
+      assert.equal('요구 여유율' in basis, mode !== 'performance');
+      const text = textReport(vm);
+      assert.match(text, /BPHE 설계 계산서/);
+      assert.match(text, /\[계산 기준\]/);
+      assert.ok(!text.includes('undefined') && !text.includes('NaN'), `${duty}/${mode}: report has no blanks`);
+      const spec = tqSpec(c, r);
+      assert.equal(spec.xs.length, r.profile.s.length);
+      assert.ok(spec.series.every((s) => s.points.length === spec.xs.length));
+      assert.ok(spec.pinch.y1 > spec.pinch.y0);
+      assert.ok(spec.tooltip(0).rows.length >= 3);
+    }
+  }
+});
+
+test('the three ways of fixing the duty agree for the worked examples', async () => {
+  for (const duty of ['evaporator', 'condenser', 'liquid']) {
+    const q = [];
+    for (const basis of ['Q', 'hot', 'cold']) {
+      const { out } = await run(fresh((s) => Object.assign(s, { duty, mode: 'rating' }, (s.cases[duty].basis = basis) && {})));
+      assert.ok(out.result.feasible, `${duty}/${basis}: ${out.result.message}`);
+      q.push(out.result.Q);
+    }
+    // the example flows are rounded, so the three duties agree only to a few percent
+    assert.ok(rel(q[1], q[0]) < 0.04, `${duty}: flow-and-temperature duty ${q[1]} vs ${q[0]}`);
+    assert.ok(rel(q[2], q[0]) < 0.04, `${duty}: other-side duty ${q[2]} vs ${q[0]}`);
+  }
+});
+
+test('display units are converted to SI', async () => {
+  const s = fresh((st) => {
+    st.cases.evaporator.Q = 14.2;
+    st.cases.evaporator.Qunit = 'RT';
+    st.cases.evaporator.liq.dpMax = 35;
+    st.cases.evaporator.liq.foul = 0.00005;
+    st.margin = 15;
+  });
+  const c = await buildCase(s, base);
+  assert.ok(rel(c.Q, 14.2 * 3516.853) < 1e-12);
+  assert.equal(c.dpMax.hot, 35000);
+  assert.equal(c.dpMax.cold, null);
+  assert.equal(c.fouling.hot, 0.00005);
+  assert.ok(Math.abs(c.margin - 0.15) < 1e-12);
+  assert.ok(rel(c.plate.W, 0.236) < 1e-12);
+  assert.ok(rel(c.hot.Tin, 285.15) < 1e-12);
+  assert.ok(rel(c.cold.Tsat, 275.15) < 1e-12);
+
+  // volume flow uses the density at the inlet temperature
+  const p = fresh((st) => Object.assign(st, { mode: 'performance' }));
+  const cp = await buildCase(p, base);
+  const rho = liquidFrom(p.cases.evaporator.liq, secondary).props(285.15).rho;
+  assert.ok(rel(cp.hot.mdot, (8.6 / 3600) * rho) < 1e-12);
+  assert.equal(cp.Q, null);
+  assert.equal(cp.cold.mdot, null);
+
+  assert.ok(rel(kgsToFlow(flowToKgs(8.6, 'm3h', 998), 'lmin', 998), 8.6 * 1000 / 60) < 1e-12);
+  assert.ok(rel(flowToKgs(3600, 'kgh', 1), 1) < 1e-12);
+  assert.equal(capacityToW(1, 'kcalh'), 1.163);
+  assert.equal(roundSig(123.456, 4), 123.5);
+  assert.equal(fx(-1234.5, 1), '−1,234.5');
+  assert.equal(sig(0.012345, 3), '0.0123');
+  assert.equal(signed(3.14159, 1), '+3.1');
+});
+
+test('missing or impossible inputs are reported in words', async () => {
+  await assert.rejects(buildCase(fresh((s) => (s.cases.evaporator.liq.Tin = null)), base), (e) => e instanceof SpecError && /입구 온도/.test(e.message));
+  await assert.rejects(buildCase(fresh((s) => (s.plate.b = 0.1)), base), (e) => e instanceof SpecError && /프레스 깊이/.test(e.message));
+  await assert.rejects(buildCase(fresh((s) => (s.beta = 89)), base), (e) => e instanceof SpecError && /쉐브론/.test(e.message));
+  await assert.rejects(
+    buildCase(fresh((s) => Object.assign(s.cases.evaporator.ref, { outlet: 'x', xOut: 0.2 })), base),
+    (e) => e instanceof SpecError && /건도/.test(e.message),
+  );
+  // water below its freezing point
+  await assert.rejects(buildCase(fresh((s) => (s.cases.evaporator.liq.Tin = -5)), base), (e) => e instanceof SpecError && /어는점/.test(e.message));
+  // a temperature cross is a calculation result, not an exception
+  const { out, vm } = await run(fresh((s) => (s.cases.evaporator.ref.Tsat = 9)));
+  assert.equal(out.result.feasible, false);
+  assert.equal(vm.status.state, 'critical');
+  assert.ok(vm.hero.sub.length > 10);
+  assert.match(textReport(vm), /계산 불가/);
+});
+
+test('brines, glycol and a user-defined liquid can be used on the liquid side', async () => {
+  const glycol = await run(
+    fresh((s) => {
+      Object.assign(s.cases.evaporator.liq, { fluid: 'MEG', conc: 30, Tin: 0, Tout: -5 });
+      s.cases.evaporator.ref.Tsat = -10;
+    }),
+  );
+  assert.ok(glycol.out.result.feasible, glycol.out.result.message);
+  assert.match(glycol.c.hot.fluid.label, /에틸렌글리콜/);
+  assert.ok(glycol.c.hot.fluid.Tfreeze < 263);
+
+  const oil = await run(
+    fresh((s) => {
+      s.duty = 'liquid';
+      Object.assign(s.cases.liquid.hot, { fluid: 'custom', Tin: 80, Tout: 60 });
+    }),
+  );
+  assert.ok(oil.out.result.feasible, oil.out.result.message);
+  assert.equal(oil.c.hot.fluid.label, '열매체유');
+  // the more viscous side has the lower film coefficient
+  assert.ok(oil.out.result.hot.hAvg < oil.out.result.cold.hAvg);
+});
+
+test('a design sized by a pressure-drop limit says so', async () => {
+  // the liquid example is limited by the hot-side 50 kPa allowance, which leaves a large area margin
+  const { out, notes, vm } = await run(fresh((s) => (s.duty = 'liquid')));
+  assert.ok(out.found);
+  assert.ok(out.result.margin > 0.3);
+  assert.ok(notes.some((n) => n.code === 'dp-governed'));
+  assert.equal(vm.status.state, 'good', 'an explanatory note is not a warning');
+  // without the allowance the area requirement decides and the note goes
+  const free = await run(
+    fresh((s) => {
+      s.duty = 'liquid';
+      s.cases.liquid.hot.dpMax = null;
+      s.cases.liquid.cold.dpMax = null;
+    }),
+  );
+  assert.ok(free.out.N < out.N);
+  assert.ok(!free.notes.some((n) => n.code === 'dp-governed'));
+});
+
+test('the plate-count scan and the plate comparison run from a form case', async () => {
+  const { c, out } = await run(fresh());
+  const Ns = scanCounts(c, out.N);
+  assert.ok(Ns.includes(out.N));
+  assert.ok(Ns.length >= 8 && Ns.length <= 37);
+  const pts = Ns.map((N) => ratePoint(c, out.prob, N));
+  const feasible = pts.filter((p) => p.feasible);
+  assert.ok(feasible.length >= 6);
+  // more plates: more margin, less pressure drop
+  for (let i = 1; i < feasible.length; i++) {
+    assert.ok(feasible[i].margin > feasible[i - 1].margin - 1e-6);
+    assert.ok(feasible[i].dpHot < feasible[i - 1].dpHot + 1e-6);
+  }
+  const rows = base.plates.map((p) => designRow(c, p));
+  const best = bestRow(rows);
+  assert.ok(best && best.found);
+  assert.ok(rows.filter((r) => r.found).every((r) => r.area >= best.area - 1e-9));
+  const current = rows.find((r) => r.plate.id === c.plate.id);
+  assert.equal(current.N, out.N);
+});
+
+test('saved state is restored key by key and bad values fall back to defaults', () => {
+  const def = defaultState(base.plateRecords);
+  assert.deepEqual(restoreState(null, base.plateRecords), def);
+  assert.deepEqual(restoreState({ v: 99, duty: 'condenser' }, base.plateRecords), def);
+  const saved = JSON.parse(JSON.stringify(def));
+  saved.duty = 'condenser';
+  saved.mode = 'nonsense';
+  saved.cases.condenser.liq.Tin = 28;
+  saved.cases.condenser.liq.dpMax = null;
+  saved.cases.condenser.liq.Tout = 'abc';
+  saved.plate.id = 'no-such-plate';
+  saved.extra = 1;
+  const s = restoreState(saved, base.plateRecords);
+  assert.equal(s.duty, 'condenser');
+  assert.equal(s.mode, 'design');
+  assert.equal(s.cases.condenser.liq.Tin, 28);
+  assert.equal(s.cases.condenser.liq.dpMax, null);
+  assert.equal(s.cases.condenser.liq.Tout, 35);
+  assert.equal(s.plate.id, def.plate.id);
+  assert.equal('extra' in s, false);
+
+  setPath(s, 'cases.condenser.ref.SC', 4);
+  assert.equal(getPath(s, 'cases.condenser.ref.SC'), 4);
+  assert.equal(getPath(s, 'cases.nothing.here'), undefined);
+  assert.equal(plateStateFromRecord(base.plateRecords[0]).W, base.plateRecords[0].W_mm);
+});
+
+test('axis ticks are round numbers inside the range', () => {
+  assert.deepEqual(niceTicks(0, 100, 5), [0, 20, 40, 60, 80, 100]);
+  assert.deepEqual(niceTicks(-3, 12.4, 5), [0, 5, 10]);
+  assert.deepEqual(niceTicks(-3, 5.2, 5), [-2, 0, 2, 4]);
+  const t = niceTicks(1.37, 1.52, 5);
+  assert.ok(t.length >= 3 && t.every((v) => v >= 1.37 - 1e-9 && v <= 1.52 + 1e-9));
+});

@@ -1,0 +1,19 @@
+{
+  "name": "bphe-designer",
+  "version": "1.0.0",
+  "description": "브레이징 판형 열교환기(BPHE) 열설계 프로그램 - 단상/증발기/응축기 설계·검토·성능 계산",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build": "node tools/build_standalone.mjs",
+    "gen:data": "python3 tools/gen_fluid_data.py"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

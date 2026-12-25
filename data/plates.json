@@ -1,0 +1,19 @@
+{
+  "note": "대표 치수를 가진 범용(generic) 판 모델입니다. 특정 제조사의 제품 데이터가 아니며, 프레스 깊이·주름 피치는 일반적인 BPHE 범위의 가정값입니다. 실제 제품 계산에는 제조사 치수로 수정해 사용하세요.",
+  "chevrons": [
+    { "id": "H", "label": "H (고효율, 65°)", "beta": 65 },
+    { "id": "M", "label": "M (혼합, 47.5°)", "beta": 47.5 },
+    { "id": "L", "label": "L (저압손, 30°)", "beta": 30 }
+  ],
+  "plates": [
+    { "id": "G1-190", "name": "G1  76×190 mm (포트 16A)", "W_mm": 69, "Lp_mm": 154, "Dport_mm": 16, "b_mm": 2.0, "pitch_mm": 7.0, "t_mm": 0.3, "Nmin": 4, "Nmax": 60 },
+    { "id": "G1-310", "name": "G1L 76×310 mm (포트 16A)", "W_mm": 69, "Lp_mm": 278, "Dport_mm": 16, "b_mm": 2.0, "pitch_mm": 7.0, "t_mm": 0.3, "Nmin": 4, "Nmax": 60 },
+    { "id": "G2-290", "name": "G2  120×290 mm (포트 25A)", "W_mm": 112, "Lp_mm": 243, "Dport_mm": 24, "b_mm": 2.0, "pitch_mm": 7.5, "t_mm": 0.3, "Nmin": 4, "Nmax": 120 },
+    { "id": "G2-380", "name": "G2M 120×380 mm (포트 25A)", "W_mm": 112, "Lp_mm": 329, "Dport_mm": 24, "b_mm": 2.0, "pitch_mm": 7.5, "t_mm": 0.3, "Nmin": 4, "Nmax": 120 },
+    { "id": "G2-530", "name": "G2L 120×530 mm (포트 25A)", "W_mm": 112, "Lp_mm": 479, "Dport_mm": 24, "b_mm": 2.0, "pitch_mm": 7.5, "t_mm": 0.3, "Nmin": 4, "Nmax": 140 },
+    { "id": "G3-390", "name": "G3  245×390 mm (포트 50A)", "W_mm": 236, "Lp_mm": 324, "Dport_mm": 50, "b_mm": 2.2, "pitch_mm": 8.0, "t_mm": 0.4, "Nmin": 6, "Nmax": 200 },
+    { "id": "G3-530", "name": "G3L 245×530 mm (포트 50A)", "W_mm": 236, "Lp_mm": 456, "Dport_mm": 50, "b_mm": 2.2, "pitch_mm": 8.0, "t_mm": 0.4, "Nmin": 6, "Nmax": 250 },
+    { "id": "G4-700", "name": "G4  305×700 mm (포트 65A)", "W_mm": 296, "Lp_mm": 567, "Dport_mm": 65, "b_mm": 2.3, "pitch_mm": 8.5, "t_mm": 0.4, "Nmin": 8, "Nmax": 300 },
+    { "id": "G5-870", "name": "G5  370×870 mm (포트 100A)", "W_mm": 360, "Lp_mm": 720, "Dport_mm": 100, "b_mm": 2.4, "pitch_mm": 9.0, "t_mm": 0.4, "Nmin": 10, "Nmax": 300 }
+  ]
+}
