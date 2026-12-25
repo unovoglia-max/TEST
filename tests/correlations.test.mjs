@@ -13,7 +13,9 @@ import {
   webbSuperheatedFlux,
   silverBellGhaly,
   homogeneousDensity,
+  AMALFI_BETA_MAX,
 } from '../js/core/correlations.js';
+import { readFileSync } from 'node:fs';
 import { enlargementFactor, enlargementFactorApprox, makeGeometry, plateFromRecord } from '../js/core/geometry.js';
 
 const refs = readJson('tests/fixtures/correlation_refs.json');
@@ -114,4 +116,43 @@ test('small helpers', () => {
   // Silver-Bell-Ghaly: no glide, no change; glide lowers the coefficient
   assert.equal(silverBellGhaly(3000, 300, 0.5, 1000, 0, 2e5), 3000);
   assert.ok(silverBellGhaly(3000, 300, 0.5, 1000, 6, 2e5) < 3000);
+});
+
+test('the chevron-angle numbers quoted in the method section are what the equations give', () => {
+  const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const L = 30;
+  const M = 47.5;
+  const H = 65;
+  const arrow = (vals, d) => vals.map((v) => v.toFixed(d)).join(' → ');
+  // single phase at Re 2000 (water, Pr 7)
+  const f = [L, M, H].map((b) => martinFriction(2000, b));
+  const nu = [L, M, H].map((b) => martinNu(2000, 7, b));
+  assert.ok(page.includes(`Re 2000에서 ${arrow(f, 2)} (H가 L의 약 ${(f[2] / f[0]).toFixed(0)}배)`), arrow(f, 2));
+  assert.ok(page.includes(`Nu ${arrow(nu, 0)} (약 ${(nu[2] / nu[0]).toFixed(1)}배)`), arrow(nu, 0));
+  // boiling: the angle enters as a power of beta / 70 deg
+  assert.equal(AMALFI_BETA_MAX, 70);
+  assert.ok(page.includes(`H가 L의 ${Math.pow(H / L, 1.101).toFixed(1)}배 (본드수 4 미만), ${Math.pow(H / L, 0.248).toFixed(1)}배 (그 이상)`));
+  // two-phase friction: the factor in front, taken from the function itself
+  const sat = { rhol: 1100, rhov: 30, mul: 2e-4, muv: 1.2e-5, kl: 0.09, sigma: 0.008, hlv: 2e5 };
+  const C = (beta) => {
+    const geom = { dh: 0.0035, beta };
+    const r = amalfiFriction(40, 0.5, geom, sat);
+    return r.f / (15.698 * Math.pow(r.We, -0.475) * Math.pow(r.Bd, 0.255) * Math.pow(sat.rhol / sat.rhov, -0.571));
+  };
+  assert.ok(page.includes(`${arrow([L, M, H].map(C), 2)}. 70°를 넘으면 급증 (80°에서 ${C(80).toFixed(1)})`), arrow([L, M, H].map(C), 2));
+  assert.ok(Math.abs(C(70) - (2.125 + 0.955)) < 1e-12);
+  // the boiling coefficient follows the same powers in the function
+  const boil = (beta, dh) => amalfiBoiling(40, 0.5, 8000, { dh, beta }, sat);
+  const micro = [boil(L, 0.001), boil(H, 0.001)];
+  const macro = [boil(L, 0.004), boil(H, 0.004)];
+  assert.deepEqual([micro[0].regime, macro[0].regime], ['micro', 'macro']);
+  assert.ok(rel(micro[1].Nu / micro[0].Nu, Math.pow(H / L, 1.101)) < 1e-12);
+  assert.ok(rel(macro[1].Nu / macro[0].Nu, Math.pow(H / L, 0.248)) < 1e-12);
+  // condensation: no angle in the equation at all
+  const p = plateFromRecord({ id: 't', name: 't', W_mm: 112, Lp_mm: 479, Dport_mm: 24, b_mm: 2, pitch_mm: 7.5, t_mm: 0.3 });
+  for (const [G, how] of [[40, { dT: 3 }], [40, { q: 8000 }], [120, { dT: 3 }]]) {
+    const hs = [L, M, H].map((beta) => longoCondensation(G, 0.5, makeGeometry(p, beta, 40, 'hot'), sat, 3, how).h);
+    assert.ok(hs[0] > 100 && Number.isFinite(hs[0]), `a real coefficient: ${hs[0]}`);
+    assert.ok(hs.every((h) => h === hs[0]), `the same at every angle: ${hs}`);
+  }
 });

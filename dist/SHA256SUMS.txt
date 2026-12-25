@@ -1,2 +1,3 @@
-ba5309e6214263402ac8a30b3979520a3a6c4d2b21dc1cd118bfd32847bfd469  bphe-designer.html
-572b40a962c4cf8167ce8e9890ed44fdc03fc7d8c15288ebaaa19faedd870547  BPHE-Designer-v1.1.0.zip
+54cd2b3b2c5c9d09b51481594b52a275966e3fa37bff5b15b7c610ca105b1f96  bphe-designer.html
+e2f9aedae48e5715a28c58edacbee92575a5def41490306b6e9871a403d72e8d  BPHE-Designer-v1.2.0.zip
+caa2243e15ecd28fb679950f85b6d761c48c433c8de6359b112eb9c3f0ef1a8f  BPHE-Designer-v1.2.0.msi

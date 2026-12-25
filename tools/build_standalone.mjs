@@ -5,10 +5,13 @@
 //                                      makes no web request (a content security policy in the
 //                                      file forbids it).
 //   dist/BPHE-Designer-v<version>.zip  the same file plus a read-me, for sending to others.
+//   dist/SHA256SUMS.txt                the checksums of the files in dist/
 //
 // Scripts are bundled, the stylesheet is inlined and the property tables are embedded as JSON.
 // The output is reproducible: the same sources give the same bytes.  Run: npm run build
 // tests/release.test.mjs builds in memory with buildRelease() and compares with dist/.
+// The Windows installer (dist/BPHE-Designer-v<version>.msi) is made from the same file by
+// tools/build_msi.mjs.
 
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -24,6 +27,9 @@ const json = async (rel) => JSON.parse(await read(rel));
 /** Oldest browsers the single file is written for. The newest API used is Element.replaceChildren
  *  (Chrome/Edge 86, Firefox 78, Safari 14); esbuild cannot lower destructuring for Safari 14.0, hence 14.1. */
 export const TARGETS = ['chrome86', 'edge86', 'firefox78', 'safari14.1'];
+
+/** The name of the program file in the folder the Windows installer fills: the same for every version, so that shortcuts and bookmarks keep working. */
+export const INSTALLED_HTML = 'BPHE-Designer.html';
 
 /** Everything the page may load is inside the file; nothing may be fetched from anywhere. */
 export const CSP = [
@@ -181,21 +187,14 @@ export async function buildRelease() {
   );
   if (/https?:\/\/fonts\.g/.test(html.replace(/<script[\s\S]*?<\/script>/g, ''))) throw new Error('a web-font reference is left in the page');
 
-  // ── 4. read-me for the zip ───────────────────────────────────────────────────
+  // ── 4. read-me: one for the zip, one for the folder the Windows installer fills ──
   const HTML_NAME = `BPHE-Designer-v${VERSION}.html`;
-  const readme = `BPHE 설계 계산서 v${VERSION} (${RELEASED})
+  const head = `BPHE 설계 계산서 v${VERSION} (${RELEASED})
 브레이징 판형 열교환기(BPHE) 예비 설계 프로그램
-
-[실행]
-  ${HTML_NAME} 파일을 더블클릭하면 브라우저에서 열립니다.
-  설치가 필요 없습니다. 실행 파일(exe)이 아니라 웹 문서(HTML) 한 개입니다.
-  Edge, Chrome, Firefox, Safari의 2021년 이후 버전에서 동작합니다.
-  Internet Explorer에서는 동작하지 않습니다.
-
-[보안 프로그램]
-  이 묶음에는 실행 파일(exe, msi, bat 등)이 없습니다. 웹 문서 한 개와 이 안내문뿐입니다.
-  메일 시스템에 따라 .html 첨부를 막는 곳이 있으므로, 다른 사람에게 보낼 때는 이 ZIP 파일째로 보내세요.
-
+`;
+  const browsers = `Edge, Chrome, Firefox, Safari의 2021년 이후 버전에서 동작합니다.
+  Internet Explorer에서는 동작하지 않습니다.`;
+  const common = `
 [인터넷 연결]
   필요 없습니다. 계산은 모두 이 컴퓨터의 브라우저 안에서 이루어집니다.
   입력값과 결과를 외부로 보내지 않습니다. 파일 안의 보안 정책(CSP)이 외부 접속을 막습니다.
@@ -222,11 +221,39 @@ export async function buildRelease() {
 [물성 자료]
   냉매와 2차 유체의 물성은 CoolProp 8.1.0 (www.coolprop.org, MIT License)으로 계산한 표를 보간합니다.
 `;
+  const readme = `${head}
+[실행]
+  ${HTML_NAME} 파일을 더블클릭하면 브라우저에서 열립니다.
+  설치가 필요 없습니다. 실행 파일(exe)이 아니라 웹 문서(HTML) 한 개입니다.
+  ${browsers}
+
+[보안 프로그램]
+  이 묶음에는 실행 파일(exe, msi, bat 등)이 없습니다. 웹 문서 한 개와 이 안내문뿐입니다.
+  메일 시스템에 따라 .html 첨부를 막는 곳이 있으므로, 다른 사람에게 보낼 때는 이 ZIP 파일째로 보내세요.
+${common}`;
+  const installedReadme = `${head}
+[실행]
+  시작 메뉴나 바탕 화면의 "BPHE Designer"를 누르면 기본 브라우저에서 열립니다.
+  이 폴더의 ${INSTALLED_HTML} 파일을 직접 열어도 같습니다.
+  ${browsers}
+
+[설치된 것]
+  이 폴더(사용자 폴더 아래 AppData\\Local\\Programs\\BPHE Designer)의 파일 두 개와
+  시작 메뉴, 바탕 화면의 바로 가기 한 개씩이 전부입니다.
+  현재 사용자에게만 설치되고 관리자 권한을 쓰지 않습니다.
+  프로그램은 웹 문서(HTML) 한 개이며, 실행 파일(exe, dll)이나 서비스는 설치하지 않습니다.
+
+[제거]
+  Windows 설정 > 앱 > 설치된 앱에서 "BPHE Designer"를 제거합니다.
+  브라우저에 저장된 마지막 입력값은 브라우저에 남습니다. 지우려면 제거하기 전에
+  "예제값으로 되돌리기"를 두 번 누르세요.
+${common}`;
 
   // ── 5. html, zip, checksums ──────────────────────────────────────────────────
   const htmlBuf = Buffer.from(html, 'utf8');
   // Windows Notepad: byte-order mark and CRLF line ends
-  const readmeBuf = Buffer.from('\ufeff' + readme.replace(/\n/g, '\r\n'), 'utf8');
+  const forNotepad = (text) => Buffer.from('\ufeff' + text.replace(/\n/g, '\r\n'), 'utf8');
+  const readmeBuf = forNotepad(readme);
   const zipName = `BPHE-Designer-v${VERSION}.zip`;
   const zipBuf = zip(
     [
@@ -245,16 +272,32 @@ export async function buildRelease() {
       { name: zipName, data: zipBuf },
       { name: 'SHA256SUMS.txt', data: Buffer.from(sums, 'utf8') },
     ],
+    // what the Windows installer puts in its folder (tools/build_msi.mjs)
+    installed: [
+      { name: INSTALLED_HTML, data: htmlBuf },
+      { name: 'README.txt', data: forNotepad(installedReadme) },
+    ],
   };
 }
+
+/** The checksum list of dist/: the lines of the build, then one for the installer if there is one. */
+export function checksums(rel, msi) {
+  const base = rel.files.find((f) => f.name === 'SHA256SUMS.txt').data.toString('utf8');
+  return base + (msi ? `${sha256(msi.data)}  ${msi.name}\n` : '');
+}
+export const msiName = (version) => `BPHE-Designer-v${version}.msi`;
 
 // command line: write dist/
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const rel = await buildRelease();
   const DIST = join(ROOT, 'dist');
   await mkdir(DIST, { recursive: true });
-  for (const f of await readdir(DIST)) if (/^BPHE-Designer-v.*\.zip$/.test(f)) await rm(join(DIST, f)); // older releases
+  const keep = new Set([...rel.files.map((f) => f.name), msiName(rel.version)]);
+  for (const f of await readdir(DIST)) if (/^BPHE-Designer-v.*\.(zip|msi)$/.test(f) && !keep.has(f)) await rm(join(DIST, f)); // other versions
   for (const f of rel.files) await writeFile(join(DIST, f.name), f.data);
+  // an installer of this version stays in the list; whether it still holds this build is for tools/build_msi.mjs and the tests to say
+  const msi = await readFile(join(DIST, msiName(rel.version))).catch(() => null);
+  if (msi) await writeFile(join(DIST, 'SHA256SUMS.txt'), checksums(rel, { name: msiName(rel.version), data: msi }));
   const kb = (buf) => `${(buf.length / 1024).toFixed(0)} KB`;
   console.log(`dist/${rel.files[0].name}  ${kb(rel.files[0].data)}  v${rel.version}  ${rel.refrigerants} refrigerants`);
   console.log(`dist/${rel.files[1].name}  ${kb(rel.files[1].data)}`);

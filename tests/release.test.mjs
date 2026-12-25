@@ -3,12 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { ROOT, readJson } from './helpers.mjs';
 import { VERSION, RELEASED, PROGRAM } from '../js/ui/version.js';
-import { buildRelease, crc32, CSP } from '../tools/build_standalone.mjs';
+import { buildRelease, checksums, msiName, crc32, CSP } from '../tools/build_standalone.mjs';
 
 const pkg = readJson('package.json');
 const lock = readJson('package-lock.json');
@@ -56,7 +56,20 @@ test('one version number everywhere', () => {
 });
 
 test('dist/ is the build of the present sources (run "npm run build" if this fails)', () => {
-  for (const f of rel.files) assert.ok(Buffer.compare(dist(f.name), f.data) === 0, `dist/${f.name} is out of date`);
+  for (const f of rel.files.filter((x) => x.name !== 'SHA256SUMS.txt')) assert.ok(Buffer.compare(dist(f.name), f.data) === 0, `dist/${f.name} is out of date`);
+});
+
+test('the checksum list names every file in dist/ and nothing else', () => {
+  // the installer is built by another tool (tests/msi.test.mjs looks inside it); here only its line in the list
+  const msi = msiName(VERSION);
+  const listed = checksums(rel, existsSync(join(ROOT, 'dist', msi)) ? { name: msi, data: dist(msi) } : null);
+  assert.equal(dist('SHA256SUMS.txt').toString('utf8'), listed);
+  const names = listed.trim().split('\n').map((l) => l.split('  ')[1]);
+  assert.deepEqual([...names, 'SHA256SUMS.txt'].sort(), readdirSync(join(ROOT, 'dist')).sort());
+  for (const line of listed.trim().split('\n')) {
+    const [sum, name] = line.split('  ');
+    assert.equal(createHash('sha256').update(dist(name)).digest('hex'), sum, name);
+  }
 });
 
 test('the build is reproducible', async () => {
@@ -105,4 +118,20 @@ test('the zip holds the program and a read-me, and no executable', () => {
   const sums = file('SHA256SUMS.txt').toString('utf8').trim().split('\n');
   const sha = (b) => createHash('sha256').update(b).digest('hex');
   assert.deepEqual(sums, [`${sha(file('bphe-designer.html'))}  bphe-designer.html`, `${sha(file(zipName))}  ${zipName}`]);
+});
+
+test('the documents name the files of this version, and link only to files that exist', () => {
+  const docs = ['README.md', 'docs/theory.md', 'docs/installer.md'];
+  for (const doc of docs) {
+    const text = readFileSync(join(ROOT, doc), 'utf8');
+    // a distributable is named with the present version or not at all
+    for (const [name, version] of text.matchAll(/BPHE-Designer-v(\d+\.\d+\.\d+)\.(?:zip|msi|html)/g)) assert.equal(version, VERSION, `${doc} names ${name}`);
+    // links between the files of the repository lead somewhere
+    const folder = join(ROOT, doc, '..');
+    for (const [, target] of text.matchAll(/\]\((?!https?:|#|<)([^)#\s]+)(?:#[^)]*)?\)/g)) assert.ok(existsSync(join(folder, decodeURI(target))), `${doc} links to ${target}`);
+    assert.ok(!/%%[A-Z_]+%%/.test(text), `${doc} has an unfilled placeholder`);
+  }
+  const readme = readFileSync(join(ROOT, 'README.md'), 'utf8');
+  for (const name of [`BPHE-Designer-v${VERSION}.zip`, msiName(VERSION), 'bphe-designer.html', 'SHA256SUMS.txt']) assert.ok(readme.includes(`dist/${name}`), `README.md names dist/${name}`);
+  assert.ok(readFileSync(join(ROOT, 'docs/installer.md'), 'utf8').includes(msiName(VERSION)));
 });

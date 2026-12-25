@@ -4,10 +4,11 @@
 //
 // A seeded sequence of the things a user can do: click any option, choose any list entry, type
 // sensible and senseless numbers, type text into number fields, press reset, pick a row of the
-// plate comparison, copy, open and close sections, reload, resize the window, and several of
-// these at once without waiting. After every step the page has to settle, show no broken text,
-// log no error, not scroll sideways, and show exactly what the source modules compute from the
-// form state the page has stored (see page_lib.mjs).
+// chevron-angle or the plate comparison (by mouse or keyboard), copy, open and close sections,
+// reload, resize the window, and several of these at once without waiting. After every step the
+// page has to settle, show no broken text, log no error, not scroll sideways, and show exactly
+// what the source modules compute from the form state the page has stored: the result, and the
+// chevron-angle comparison with its rows, sentence and charts (see page_lib.mjs).
 //
 // Needs Playwright with Chromium. Exit code 1 when a step fails (the seed and step reproduce it),
 // 3 when the browser was closed from outside before the run ended.
@@ -20,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
 import { makeRng } from './stress_lib.mjs';
-import { pageVersusSources, outcome, stickingOut } from './page_lib.mjs';
+import { pageVersusSources, anglesVersusSources, outcome, stickingOut, launchOptions, annotate } from './page_lib.mjs';
 
 let chromium;
 try {
@@ -48,7 +49,8 @@ mkdirSync(folder);
 const FILE = join(folder, `BPHE 설계 계산서 v${VERSION}.html`);
 copyFileSync(SOURCE, FILE);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(launchOptions());
+const browserName = `${launchOptions().channel ?? 'chromium'} ${browser.version()}`;
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR' });
 await ctx.setOffline(true);
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
@@ -92,7 +94,7 @@ const controls = () =>
       numbers: [...document.querySelectorAll('#inputs input[type=number]')].filter(vis).map((e) => ({ id: e.id, value: e.value })),
       checks: [...document.querySelectorAll('#inputs input[type=checkbox]')].filter(vis).map((e) => e.id),
       details: [...document.querySelectorAll('details')].filter((d) => vis(d.querySelector('summary'))).length,
-      rows: document.querySelector('#compare-card').hidden ? 0 : document.querySelectorAll('#compare-table tbody tr.clickable').length,
+      rows: [...document.querySelectorAll('#angle-table tbody tr.clickable, #compare-table tbody tr.clickable')].filter((tr) => !tr.closest('.card').hidden).length,
       charts: [...document.querySelectorAll('.chart svg')].filter(vis).length,
     };
   });
@@ -110,7 +112,7 @@ async function act() {
     ['typed', 4],
     ['check', 2],
     ['details', 3],
-    ['row', 3],
+    ['row', 6],
     ['reset', 2],
     ['copy', 2],
     ['reload', 2],
@@ -179,8 +181,16 @@ async function act() {
     case 'row': {
       if (!c.rows) return 'no comparison row';
       const i = Math.floor(rnd() * c.rows);
-      await page.locator('#compare-table tbody tr.clickable').nth(i).click();
-      return `pick comparison row ${i}`;
+      const row = page.locator('#angle-table tbody tr.clickable, #compare-table tbody tr.clickable').filter({ visible: true }).nth(i);
+      const name = await row.getAttribute('aria-label');
+      if (chance(0.3)) {
+        const key = chance(0.5) ? 'Enter' : ' ';
+        await row.focus();
+        await page.keyboard.press(key);
+        return `${name} (${key === ' ' ? 'Space' : key})`;
+      }
+      await row.click();
+      return `${name} (click)`;
     }
     case 'reset': {
       await page.click('#btn-reset');
@@ -224,7 +234,8 @@ async function act() {
   }
 }
 
-const tally = { steps: 0, results: 0, refusals: 0, failed: 0, bursts: 0, resets: 0 };
+const tally = { steps: 0, results: 0, refusals: 0, failed: 0, bursts: 0, resets: 0, angles: 0 };
+const failureLog = []; // what failed, for the summary of a CI run
 const seen = new Set();
 const log = [];
 let refusedInRow = 0;
@@ -242,6 +253,9 @@ try {
       for (let i = 0; i < burst; i++) did.push(await act());
       const { exp, problems } = await pageVersusSources(page);
       failures.push(...problems);
+      const angle = await anglesVersusSources(page);
+      failures.push(...angle.problems.map((p) => `angle card: ${p}`));
+      if (angle.applies) tally.angles++;
       // layout: nothing leaves its card or the window (which is also what makes a page scroll sideways)
       const out = await stickingOut(page);
       if (out.length) failures.push(`layout at ${page.viewportSize().width} px: ${out.join('; ')}`);
@@ -265,6 +279,7 @@ try {
     if (pageErrors.length) failures.push(...pageErrors.splice(0));
     if (failures.length) {
       tally.failed++;
+      failureLog.push(`step ${step}: ${did.join(' + ')}: ${failures.slice(0, 3).join(' | ').slice(0, 900)}`);
       console.log(`\nFAIL seed ${SEED} step ${step}: ${did.join(' + ')}`);
       for (const f of failures.slice(0, 5)) console.log('   ' + f.split('\n').join('\n   '));
       console.log('   before that:\n     ' + log.slice(-7, -1).join('\n     '));
@@ -291,10 +306,12 @@ if (aborted) {
 const outside = requests.filter((u) => !u.startsWith('file:'));
 if (outside.length) {
   tally.failed++;
+  failureLog.push(`requests outside the file: ${outside.slice(0, 5).join(', ')}`);
   console.log(`requests outside the file: ${outside.slice(0, 5).join(', ')}`);
 }
 console.log(
-  `\nseed ${SEED}: ${tally.steps} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s — results ${tally.results}, refusals ${tally.refusals}, bursts ${tally.bursts}, start-overs ${tally.resets}, FAILED ${tally.failed}`,
+  `\nseed ${SEED}: ${tally.steps} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s — results ${tally.results}, refusals ${tally.refusals}, bursts ${tally.bursts}, start-overs ${tally.resets}, angle comparisons checked ${tally.angles}, FAILED ${tally.failed}`,
 );
 console.log(`  duty/mode combinations reached with a result: ${[...seen].sort().join(', ')}`);
+annotate(`Random operation in ${browserName}`, `seed ${SEED}: ${tally.steps} steps, results ${tally.results}, refusals ${tally.refusals}, FAILED ${tally.failed}`, failureLog);
 process.exit(tally.failed ? 1 : 0);

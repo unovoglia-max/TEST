@@ -15,6 +15,10 @@ import {
   assess,
   meets,
   candidateCounts,
+  angleRow,
+  sweepAngles,
+  fewestPlates,
+  ANGLE_SWEEP,
   SpecError,
 } from '../js/core/design.js';
 
@@ -249,4 +253,135 @@ test('all refrigerants run through a standard evaporator and condenser duty', ()
   // CO2: subcritical evaporation only
   const co2 = solveCase(evaporatorCase({ plate: plate('G3-530'), hot: { fluid: makeSolution(secondary, 'MEG', 0.35), Tin: C(-2), Tout: C(-7), mdot: null }, cold: { ...evaporatorCase().cold, fluid: refrigerant('R744'), Tsat: C(-12) } }));
   assert.ok(co2.result.feasible && co2.result.converged);
+});
+
+// ── chevron-angle comparison ─────────────────────────────────
+
+test('angle comparison: the angles compared are the sweep and the angle of the case, ascending', () => {
+  assert.deepEqual([...ANGLE_SWEEP], [30, 35, 40, 45, 47.5, 50, 55, 60, 65]);
+  assert.deepEqual(sweepAngles(65), [...ANGLE_SWEEP], 'a preset is not listed twice');
+  assert.deepEqual(sweepAngles(47.5), [...ANGLE_SWEEP]);
+  assert.deepEqual(sweepAngles(42), [30, 35, 40, 42, 45, 47.5, 50, 55, 60, 65]);
+  assert.deepEqual(sweepAngles(12.5)[0], 12.5);
+  assert.deepEqual(sweepAngles(80).at(-1), 80);
+  for (const odd of [NaN, Infinity, undefined, null]) assert.deepEqual(sweepAngles(odd), [...ANGLE_SWEEP]);
+  assert.throws(() => ANGLE_SWEEP.push(70), TypeError, 'the sweep cannot be changed by a caller');
+});
+
+test('angle comparison: the row of the present angle repeats the result of the case', () => {
+  for (const make of [evaporatorCase, condenserCase, liquidCase]) {
+    for (const mode of ['design', 'rating']) {
+      for (const beta of [65, 47.5, 30, 52.3]) {
+        const c = make({ mode, beta, N: 40 });
+        const out = solveCase(c);
+        const r = out.result;
+        for (const row of [angleRow(c, beta, out.prob), angleRow(c, beta)]) {
+          const tag = `${c.duty}/${mode}/${beta}`;
+          assert.equal(row.beta, beta);
+          assert.equal(row.N, out.N, tag);
+          assert.equal(row.feasible, r.feasible, tag);
+          assert.equal(row.margin, r.margin, tag);
+          assert.equal(row.area, r.Aavail, tag);
+          assert.equal(row.dpHot, r.hot.dp.total, tag);
+          assert.equal(row.dpCold, r.cold.dp.total, tag);
+          assert.equal(row.U, r.Uavg, tag);
+          assert.equal(row.found, mode === 'design' ? out.found : out.check.ok && r.converged, tag);
+        }
+      }
+    }
+  }
+});
+
+test('angle comparison: a harder plate needs fewer plates and costs more pressure drop', () => {
+  // no pressure-drop limit: the area decides, and the area needed falls as the angle grows
+  for (const make of [evaporatorCase, liquidCase]) {
+    const c = make();
+    const rows = sweepAngles(c.beta).map((b) => angleRow(c, b));
+    assert.ok(rows.every((r) => r.found && r.margin >= c.margin - 1e-9), c.duty);
+    for (let i = 1; i < rows.length; i++) assert.ok(rows[i].N <= rows[i - 1].N, `${c.duty}: ${rows[i].beta} deg needs no more plates than ${rows[i - 1].beta} deg`);
+    assert.ok(rows[0].N > rows.at(-1).N, `${c.duty}: L needs more plates than H`);
+    assert.ok(fewestPlates(rows).includes(rows.at(-1)), 'H is among the angles with the fewest plates');
+  }
+  // the condenser example is beyond the soft angles of this plate: those rows say so and the others still fall
+  const design = sweepAngles(65).map((b) => angleRow(condenserCase(), b));
+  const done = design.filter((r) => r.found);
+  const short = design.filter((r) => !r.found);
+  assert.ok(done.length >= 4 && short.length >= 1);
+  assert.ok(short.every((r) => r.limiting === 'thermal' && r.feasible && r.margin < 0.1 && r.beta < done[0].beta));
+  for (let i = 1; i < done.length; i++) assert.ok(done[i].N <= done[i - 1].N);
+  // one plate count for all angles: margin, U and both pressure drops rise with the angle
+  const ratio = {};
+  for (const [make, N] of [[evaporatorCase, 60], [liquidCase, 40], [condenserCase, 60]]) {
+    const c = make({ mode: 'rating', N });
+    const rows = sweepAngles(c.beta).map((b) => angleRow(c, b));
+    assert.ok(rows.every((r) => r.feasible && r.N === N));
+    for (let i = 1; i < rows.length; i++) {
+      for (const k of ['margin', 'U', 'dpHot', 'dpCold']) assert.ok(rows[i][k] > rows[i - 1][k], `${c.duty}: ${k} at ${rows[i].beta} deg above ${rows[i - 1].beta} deg`);
+    }
+    ratio[c.duty] = rows.at(-1).U / rows[0].U;
+  }
+  // the condensation equation has no angle in it: only the water side changes, so U changes far less
+  assert.ok(ratio.condenser < 1.3 && ratio.evaporator > 1.4 && ratio.liquid > 1.6, JSON.stringify(ratio));
+});
+
+test('angle comparison: under a pressure-drop limit an angle in between needs the fewest plates', () => {
+  // 30 kPa allowed on the water side: soft plates are short of area, hard plates of pressure drop
+  const c = evaporatorCase({ dpMax: { hot: 30e3, cold: null } });
+  const rows = sweepAngles(c.beta).map((b) => angleRow(c, b));
+  assert.ok(rows.every((r) => r.found && r.dpHot <= 30e3));
+  const best = fewestPlates(rows);
+  assert.deepEqual(best.map((r) => r.beta), [50]);
+  assert.ok(rows[0].N > best[0].N + 20, 'L needs many more plates: its area is short');
+  assert.ok(rows.at(-1).N > best[0].N + 20, 'H needs many more plates: its pressure drop is too high');
+  const at = rows.indexOf(best[0]);
+  for (let i = 1; i <= at; i++) assert.ok(rows[i].N < rows[i - 1].N);
+  for (let i = at + 1; i < rows.length; i++) assert.ok(rows[i].N > rows[i - 1].N);
+  // angles that tie in plate count: the smaller angle has the lower pressure drop, the larger the higher margin
+  const tie = fewestPlates(sweepAngles(65).map((b) => angleRow(liquidCase({ dpMax: { hot: 150e3, cold: 150e3 } }), b)));
+  assert.deepEqual(tie.map((r) => r.beta), [40, 45, 47.5]);
+  assert.ok(tie.every((r) => r.N === tie[0].N));
+  for (let i = 1; i < tie.length; i++) assert.ok(tie[i].dpHot > tie[i - 1].dpHot && tie[i].dpCold > tie[i - 1].dpCold && tie[i].margin > tie[i - 1].margin);
+  assert.deepEqual(fewestPlates([]), []);
+  assert.deepEqual(fewestPlates([{ found: false, N: 4 }, { found: false, N: 6 }]), []);
+});
+
+test('angle comparison: a rating says which requirement an angle fails, and an impossible case gives rows, not an error', () => {
+  // 60 plates and 40 kPa allowed on the water side: too little area at soft angles, too much pressure drop at 65 deg
+  const thin = evaporatorCase({ mode: 'rating', N: 60, dpMax: { hot: 40e3, cold: null } });
+  const rows = sweepAngles(65).map((b) => angleRow(thin, b));
+  assert.equal(rows[0].limiting, 'thermal');
+  assert.equal(rows.at(-1).limiting, 'pressure-drop');
+  assert.deepEqual(rows.filter((r) => r.found).map((r) => r.beta), [60]);
+  assert.ok(rows.every((r) => r.found === (r.limiting === null)));
+  assert.ok(rows.every((r) => r.N === 60 && r.feasible));
+  // a design that no plate count of this plate can do
+  const big = angleRow(evaporatorCase({ Q: 5e6 }), 30);
+  assert.equal(big.found, false);
+  assert.ok(big.limiting);
+  // conditions that cannot be resolved at all: a row with the message
+  const bad = angleRow(evaporatorCase({ hot: { fluid: water(), Tin: C(7), Tout: C(12), mdot: null } }), 65);
+  assert.deepEqual([bad.found, bad.feasible, bad.limiting, bad.N], [false, false, 'spec', null]);
+  assert.match(bad.message, /출구온도/);
+  // a temperature cross: infeasible, with the reason of the calculation
+  const cross = angleRow(evaporatorCase({ mode: 'rating', cold: { ...evaporatorCase().cold, Tsat: C(9) } }), 65);
+  assert.equal(cross.feasible, false);
+  assert.equal(cross.found, false);
+  assert.ok(cross.limiting && cross.message);
+  // an angle outside the range of the correlations is refused in words
+  const out = angleRow(evaporatorCase(), 85);
+  assert.equal(out.limiting, 'spec');
+  assert.match(out.message, /쉐브론/);
+});
+
+test('an angle beyond the reference angle of the two-phase equations is flagged on refrigerant duties only', () => {
+  const codes = (c) => assess(c, solveCase(c)).filter((n) => n.code === 'beta-range');
+  for (const make of [evaporatorCase, condenserCase]) {
+    const [note] = codes(make({ beta: 72.5 }));
+    assert.equal(note.level, 'warn');
+    assert.match(note.text, /쉐브론 각 72\.5°.*70°/);
+    assert.equal(codes(make({ beta: 80 })).length, 1, 'said once');
+    assert.equal(codes(make({ beta: 70 })).length, 0, 'the reference angle itself is inside');
+    assert.equal(codes(make({ beta: 65 })).length, 0);
+  }
+  assert.equal(codes(liquidCase({ beta: 80 })).length, 0, 'the single-phase equation covers the whole range of the form');
 });

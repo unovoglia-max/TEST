@@ -24,6 +24,7 @@
 
 import { makeGeometry } from './geometry.js';
 import { rateExchanger } from './exchanger.js';
+import { AMALFI_BETA_MAX } from './correlations.js';
 import { solveBracketed, K0 } from './util.js';
 
 const fmt = (v, d = 1) => v.toFixed(d);
@@ -395,25 +396,27 @@ export function solveCase(c) {
   return { mode: 'design', N: d.N, result: d.result, check: d.check, found: d.found, limiting: d.limiting, below: d.below, prob };
 }
 
+/** What a comparison row shows of one outcome: { found, N, limiting, result }. */
+function rowFields({ found, N, limiting, result: r }) {
+  return {
+    found,
+    N,
+    limiting,
+    feasible: r.feasible,
+    margin: r.feasible ? r.margin : null,
+    area: r.feasible ? r.Aavail : null,
+    dpHot: r.feasible ? r.hot.dp.total : null,
+    dpCold: r.feasible ? r.cold.dp.total : null,
+    U: r.feasible ? r.Uavg : null,
+    message: r.feasible ? null : r.message,
+  };
+}
+
 /** Design one plate type for the duty of the case (one row of the plate comparison). */
 export function designRow(c, plate) {
   const cc = { ...c, plate, mode: 'design' };
   try {
-    const d = designPlates(cc);
-    const r = d.result;
-    return {
-      plate,
-      found: d.found,
-      N: d.N,
-      limiting: d.limiting,
-      feasible: r.feasible,
-      margin: r.feasible ? r.margin : null,
-      area: r.feasible ? r.Aavail : null,
-      dpHot: r.feasible ? r.hot.dp.total : null,
-      dpCold: r.feasible ? r.cold.dp.total : null,
-      U: r.feasible ? r.Uavg : null,
-      message: r.feasible ? null : r.message,
-    };
+    return { plate, ...rowFields(designPlates(cc)) };
   } catch (e) {
     if (!(e instanceof SpecError) && !(e instanceof RangeError)) throw e;
     return { plate, found: false, N: null, limiting: 'spec', feasible: false, message: e.message };
@@ -430,6 +433,52 @@ export function bestRow(rows) {
 export function autoSelect(c, plates) {
   const rows = plates.map((plate) => designRow(c, plate));
   return { rows, best: bestRow(rows) };
+}
+
+// ---------------------------------------------------------------------------
+// Chevron-angle comparison
+// ---------------------------------------------------------------------------
+
+/**
+ * Chevron angles of the comparison: from the soft plate (L, 30 deg) to the hard plate (H, 65 deg)
+ * in steps of 5 deg, and 47.5 deg, the mean angle of a mixed channel (one H and one L plate).
+ */
+export const ANGLE_SWEEP = Object.freeze([30, 35, 40, 45, 47.5, 50, 55, 60, 65]);
+
+/** The angles compared for a case, ascending: the sweep and the angle of the case itself. */
+export function sweepAngles(beta) {
+  const out = [...ANGLE_SWEEP];
+  if (Number.isFinite(beta) && !out.includes(beta)) out.push(beta);
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * One row of the chevron-angle comparison: the case with chevron angle `beta` and nothing else
+ * changed. A rating case keeps its plate count; any other case is designed (smallest plate count).
+ * `prob` is the resolved duty of the case, which does not depend on the angle (buildProblem).
+ * The row of the case's own angle repeats the result of solveCase().
+ */
+export function angleRow(c, beta, prob) {
+  const cc = { ...c, beta };
+  try {
+    const p = prob ?? buildProblem(cc);
+    if (c.mode !== 'rating') return { beta, ...rowFields(designPlates(cc, p)) };
+    const result = rate(cc, c.N, p);
+    const check = meets(cc, result);
+    const found = accepted(result, check);
+    const limiting = found ? null : !result.feasible ? result.reason : !check.thermal ? 'thermal' : !check.ok ? 'pressure-drop' : 'convergence';
+    return { beta, ...rowFields({ found, N: c.N, limiting, result }) };
+  } catch (e) {
+    if (!(e instanceof SpecError) && !(e instanceof RangeError)) throw e;
+    return { beta, found: false, N: null, limiting: 'spec', feasible: false, message: e.message };
+  }
+}
+
+/** The rows of an angle comparison that meet the case with the fewest plates. Several angles can tie. */
+export function fewestPlates(rows) {
+  const ok = rows.filter((r) => r.found);
+  const least = Math.min(...ok.map((r) => r.N));
+  return ok.filter((r) => r.N === least);
 }
 
 // ---------------------------------------------------------------------------
@@ -450,10 +499,11 @@ export function assess(c, out) {
   if (out.mode === 'design' && !out.found) {
     const why =
       out.limiting === 'thermal'
-        ? `최대 판 수(${out.N}매)에서도 여유율이 ${fmt(r.margin * 100)} % 로 요구값(${fmt((c.margin ?? 0) * 100)} %)에 못 미칩니다. 더 큰 판형을 선택하세요.`
+        ? `최대 판 수(${out.N}매)에서도 여유율이 ${fmt(r.margin * 100)} % 로 요구값(${fmt((c.margin ?? 0) * 100)} %)에 못 미칩니다. ` +
+          (c.beta < ANGLE_SWEEP[ANGLE_SWEEP.length - 1] ? "더 큰 판형이나 더 큰 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다." : '더 큰 판형을 선택하세요.')
         : out.limiting === 'convergence'
           ? `최대 판 수(${out.N}매)까지 살폈지만, 요구 조건을 만족하면서 반복 계산이 수렴하는 판 수를 찾지 못했습니다. 두 유체의 온도가 거의 맞닿는 조건이므로 온도 조건을 완화하거나 다른 판형을 선택하세요.`
-          : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. 더 큰 판형이나 낮은 쉐브론 각(L)을 검토하세요.`;
+          : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. 더 큰 판형이나 더 작은 쉐브론 각을 검토하세요. '쉐브론 각 비교'에 각도별 결과가 있습니다.`;
     add('error', 'no-solution', why);
   }
   if (out.mode === 'design' && out.found && out.N === candidateCounts(c)[0] && r.margin > 0.5) {
@@ -466,7 +516,7 @@ export function assess(c, out) {
     add(
       'info',
       'dp-governed',
-      `판 수는 전열면적이 아니라 압력강하 제한으로 정해졌습니다. ${b.N}매면 면적은 충분하지만 ${sides} 압력강하가 허용값을 넘습니다. 그래서 여유율이 ${fmt(r.margin * 100, 0)} % 로 요구값보다 큽니다. 낮은 쉐브론 각(M, L)이나 유로가 넓은 판형으로 바꾸면 판 수를 줄일 수 있습니다.`,
+      `판 수는 전열면적이 아니라 압력강하 제한으로 정해졌습니다. ${b.N}매면 면적은 충분하지만 ${sides} 압력강하가 허용값을 넘습니다. 그래서 여유율이 ${fmt(r.margin * 100, 0)} % 로 요구값보다 큽니다. 더 작은 쉐브론 각이나 유로가 넓은 판형으로 바꾸면 판 수를 줄일 수 있습니다. '쉐브론 각 비교'에 각도별 판 수가 있습니다.`,
     );
   }
   if (out.mode === 'rating') {
@@ -548,6 +598,13 @@ export function assess(c, out) {
       if (limit && pMaxBar > limit) add('warn', 'pressure', `냉매 압력 ${fmt(pMaxBar)} bar(abs) 가 판형 설계압력 ${limit} bar 를 초과합니다.`);
       else if (!limit && pMaxBar > 30) add('info', 'pressure', `냉매 압력이 ${fmt(pMaxBar)} bar(abs) 입니다. 제품의 설계압력(일반형 30~45 bar)을 확인하세요.`);
       if (s.glide > 1 && c.flow === 'parallel') add('info', 'glide', '비공비 혼합냉매는 대향류에서 온도구배를 활용할 수 있습니다. 병류 배치는 불리합니다.');
+      if (c.beta > AMALFI_BETA_MAX) {
+        add(
+          'warn',
+          'beta-range',
+          `쉐브론 각 ${Number(c.beta.toFixed(2))}°는 증발 열전달·2상 압력강하 식(Amalfi)의 기준각 ${AMALFI_BETA_MAX}°보다 큽니다. 이 범위의 냉매측 결과는 식을 외삽한 값이고, 2상 마찰 압력강하가 급격히 커집니다.`,
+        );
+      }
     }
   }
 

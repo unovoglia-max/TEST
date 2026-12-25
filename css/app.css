@@ -1119,6 +1119,26 @@ table.data tr.dim th {
   font-weight: 600;
 }
 
+/* ── chevron-angle comparison ────────────────────────────── */
+
+/* what the comparison found, in a sentence; a line is kept free for it while it is being calculated */
+.finding {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  min-height: 1.5em;
+  margin-bottom: 10px;
+}
+
+#angle-card .chart-pair {
+  margin-top: 18px;
+}
+
+#angle-card > .hint {
+  margin-top: 12px;
+  max-width: 86ch;
+}
+
 /* ── charts ──────────────────────────────────────────────── */
 
 .chart {
@@ -1358,8 +1378,19 @@ details.table-view .scroll {
   gap: 5px;
 }
 
+.prose h3 {
+  font-size: 14px;
+  margin-top: 10px;
+}
+
 table.data.plain th {
   text-align: left;
+  white-space: normal;
+}
+
+/* one wide item must not widen the column for the others */
+.prose > * {
+  min-width: 0;
 }
 
 .prose table.data.plain td:first-child {

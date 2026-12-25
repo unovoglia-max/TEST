@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  BPHE Designer: Windows Installer package, built by tools/build_msi.mjs with wixl (msitools).
+
+  What it installs, for the current user only and without administrator rights:
+    %LOCALAPPDATA%\Programs\BPHE Designer\BPHE-Designer.html   the program, one web document
+    %LOCALAPPDATA%\Programs\BPHE Designer\README.txt
+    a shortcut in the Start menu and a shortcut on the desktop, both to the web document
+
+  It holds no executable code: no custom action, no binary, no service, no file association.
+  The upgrade code and the three component GUIDs below are fixed for the life of the product.
+  The product code and the package code are derived from the contents by the build, so every
+  build is a new product that replaces whichever one is installed (major upgrade).
+  All text in the package is ASCII, so it does not depend on the code page of the machine.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="BPHE Designer" Language="1033" Version="$(var.Version)" Manufacturer="BPHE Designer project" UpgradeCode="EA338359-D6FF-4AAD-9D62-77AB1240B7C3">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perUser" Description="BPHE Designer $(var.Version)" Comments="Brazed plate heat exchanger design sheet. One web document and two shortcuts, for the current user; no executable code." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of BPHE Designer is already installed. Remove it first to install this older version." />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="bphe.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="BPHE Designer">
+            <Component Id="CApp" Guid="78B79B6D-FBD1-4158-8132-96011D6F2AB1">
+              <File Id="FHtml" Name="BPHE-Designer.html" Source="BPHE-Designer.html" />
+              <File Id="FReadme" Name="README.txt" Source="README.txt" />
+              <RegistryValue Root="HKCU" Key="Software\BPHE Designer" Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+              <RemoveFolder Id="RmInstallDir" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="CMenu" Guid="3FA746B8-E155-4F1D-BDFF-11957FCD4467">
+          <Shortcut Id="SMenu" Name="BPHE Designer" Target="[#FHtml]" WorkingDirectory="INSTALLDIR" Icon="AppIcon.ico" Description="BPHE design sheet (brazed plate heat exchanger)" Advertise="no" />
+          <RegistryValue Root="HKCU" Key="Software\BPHE Designer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="CDesktop" Guid="AF6A6215-B2F4-4C20-A31C-30F9ADFDFAC7">
+          <Shortcut Id="SDesktop" Name="BPHE Designer" Target="[#FHtml]" WorkingDirectory="INSTALLDIR" Icon="AppIcon.ico" Description="BPHE design sheet (brazed plate heat exchanger)" Advertise="no" />
+          <RegistryValue Root="HKCU" Key="Software\BPHE Designer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="Main" Title="BPHE Designer" Level="1">
+      <ComponentRef Id="CApp" />
+      <ComponentRef Id="CMenu" />
+      <ComponentRef Id="CDesktop" />
+    </Feature>
+  </Product>
+</Wix>

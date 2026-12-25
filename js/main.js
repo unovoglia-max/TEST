@@ -2,11 +2,11 @@
 
 import { loadBase } from './ui/data.js';
 import { defaultState, restoreState, knownOptions, getPath, setPath, loadStored, store, plateStateFromRecord, CHEVRON_PRESETS } from './ui/state.js';
-import { renderDynamic, fillPlateOptions, fillValues, readControl, updateHints, setSaturationHint, idOf } from './ui/form.js';
+import { renderDynamic, fillPlateOptions, fillValues, readControl, updateHints, setSaturationHint, showCustomAngle, idOf } from './ui/form.js';
 import { buildCase, liquidFrom, plateDims } from './ui/case.js';
-import { describe, renderResults, renderSummary, renderScan, scanMessage, renderCompare, textReport } from './ui/results.js';
+import { describe, renderResults, renderSummary, renderScan, scanMessage, renderCompare, renderAngles, angleFailed, angleName, textReport } from './ui/results.js';
 import { renderSketch } from './ui/plateSketch.js';
-import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow } from './core/design.js';
+import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles } from './core/design.js';
 import { CAPACITY_UNITS, FLOW_UNITS, flowToKgs, kgsToFlow, convertKept, fx } from './ui/units.js';
 import { VERSION } from './ui/version.js';
 
@@ -23,7 +23,7 @@ let base = null;
 let state = null;
 let last = null; // { vm, c, out } of the latest successful calculation
 let stale = false; // the inputs on screen were refused: the result shown belongs to earlier inputs
-let extra = null; // { steps } unfinished plate-count scan and plate comparison of the result shown
+let extra = null; // { steps } unfinished plate-count scan and comparisons (chevron angles, plates) of the result shown
 let generation = 0;
 let timer = 0;
 
@@ -119,17 +119,18 @@ async function recompute() {
         status: { state: 'critical', text: '계산 불가' },
         title: [],
       });
-      for (const id of ['tiles', 'notes-card', 'tq-card', 'streams-card', 'zones-card', 'scan-card', 'compare-card', 'basis-card']) document.getElementById(id).hidden = true;
+      for (const id of ['tiles', 'notes-card', 'tq-card', 'streams-card', 'zones-card', 'scan-card', 'angle-card', 'compare-card', 'basis-card']) document.getElementById(id).hidden = true;
     }
   }
 }
 
 /**
- * Plate-count scan and plate comparison of a result, in slices: each `yield` is a point where the
- * work may pause (to keep the page responsive) or be dropped (the inputs changed).
+ * Plate-count scan, chevron-angle comparison and plate comparison of a result, in slices: each
+ * `yield` is a point where the work may pause (to keep the page responsive) or be dropped (the
+ * inputs changed).
  */
 function* extraSteps(c, out) {
-  // Neither part may leave its card saying "계산 중" for good, whatever goes wrong inside.
+  // No part may leave its card saying "계산 중" for good, whatever goes wrong inside.
   try {
     const points = [];
     for (const N of scanCounts(c, out.N)) {
@@ -140,6 +141,19 @@ function* extraSteps(c, out) {
   } catch (e) {
     console.error(e);
     scanMessage(results, '판 수에 따른 변화를 계산하지 못했습니다.');
+  }
+
+  const angles = sweepAngles(c.beta);
+  const angleRows = [];
+  try {
+    for (const beta of angles) {
+      yield;
+      angleRows.push(angleRow(c, beta, out.prob));
+      renderAngles(results, c, angleRows, angles.length - angleRows.length, pickAngle);
+    }
+  } catch (e) {
+    console.error(e);
+    angleFailed(results);
   }
 
   const rows = [];
@@ -155,7 +169,7 @@ function* extraSteps(c, out) {
   renderCompare(results, rows, bestRow(rows), c.plate.id, 0, pickPlate);
 }
 
-/** Runs the unfinished scan and comparison in the background for as long as `gen` is the latest calculation. */
+/** Runs the unfinished scan and comparisons in the background for as long as `gen` is the latest calculation. */
 async function runExtras(gen) {
   const mine = extra;
   if (!mine) return;
@@ -167,7 +181,7 @@ async function runExtras(gen) {
   if (extra === mine) extra = null;
 }
 
-/** Finishes the scan and comparison at once: a saved sheet must not say "계산 중". */
+/** Finishes the scan and comparisons at once: a saved sheet must not say "계산 중". */
 function finishExtras() {
   if (!extra) return;
   const { steps } = extra;
@@ -175,18 +189,16 @@ function finishExtras() {
   while (!steps.next().done);
 }
 
-/** Starts the slower parts of a new result: the plate-count scan and the plate comparison. */
+/** Starts the slower parts of a new result: the plate-count scan, the chevron-angle comparison and the plate comparison. */
 function deferred(gen, c, out) {
-  const scanCard = document.getElementById('scan-card');
-  const cmpCard = document.getElementById('compare-card');
   const applies = c.mode !== 'performance' && !!out.prob;
-  scanCard.hidden = !applies;
-  cmpCard.hidden = !applies;
+  for (const id of ['scan-card', 'angle-card', 'compare-card']) document.getElementById(id).hidden = !applies;
   extra = null;
   if (!applies) return;
   document.getElementById('scan-sub').textContent =
     c.mode === 'design' ? '같은 조건에서 판 수만 바꾼 결과. 점은 선정된 판 수입니다.' : '같은 조건에서 판 수만 바꾼 결과. 점은 입력한 판 수입니다.';
   scanMessage(results, '계산 중');
+  renderAngles(results, c, [], sweepAngles(c.beta).length, pickAngle);
   renderCompare(results, [], null, c.plate.id, base.plates.length, pickPlate);
   extra = { steps: extraSteps(c, out) };
   runExtras(gen);
@@ -199,6 +211,15 @@ function pickPlate(row) {
   if (state.mode !== 'design' && row.N) state.N = row.N;
   fillValues(form, state);
   toast(`${rec.id} 판형을 적용했습니다.`);
+  recompute();
+}
+
+function pickAngle(row) {
+  state.betaSel = Object.keys(CHEVRON_PRESETS).find((k) => CHEVRON_PRESETS[k] === row.beta) ?? 'custom';
+  state.beta = row.beta;
+  showCustomAngle(form, state);
+  fillValues(form, state);
+  toast(`쉐브론 각 ${angleName(row.beta)}를 적용했습니다.`);
   recompute();
 }
 
@@ -331,8 +352,11 @@ function reportHtml() {
   clone.querySelectorAll('details').forEach((d) => {
     d.open = d.id === 'method' || d.id === 'basis-card';
   });
-  const pick = clone.querySelector('#compare-card .card-sub');
-  if (pick) pick.textContent = '같은 조건을 판형 라이브러리 전체에 설계해 본 결과.';
+  // in a saved sheet the rows of the comparisons are not buttons
+  clone.querySelectorAll('.pick-hint').forEach((n) => n.remove());
+  clone.querySelectorAll('tr[role="button"]').forEach((n) => {
+    for (const a of ['role', 'aria-label', 'data-key']) n.removeAttribute(a);
+  });
   const date = last?.vm.title.find(([k]) => k === '계산일')?.[1] ?? '';
   const css = collectCss().replace(/<\/style/gi, '<\\/style');
   return `<!DOCTYPE html>

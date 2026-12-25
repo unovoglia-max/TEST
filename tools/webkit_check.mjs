@@ -1,21 +1,30 @@
-// The distributable in WebKit, the engine family of Safari.
+// The distributable in WebKit, the engine family of Safari, and step by step in other engines.
 //
-//   node tools/webkit_check.mjs [--file dist/bphe-designer.html] [--shot picture.png]
+//   node tools/webkit_check.mjs [--file dist/bphe-designer.html | --installed] [--shot picture.png]
+//                               [--engine webkitgtk|chromium|firefox|webkit] [--channel msedge] [--annotate]
 //
-// Opens the file in WebKitGTK from a folder with spaces and Korean letters, operates the form
-// (duties, modes, every refrigerant, liquids, plates, wrong inputs), and compares the report the
-// page copies after each step with the report computed from the same form state by the source
-// modules in Node. Needs, on Ubuntu: gir1.2-webkit2-4.1 python3-gi python3-gi-cairo xvfb.
-// Exit code 1 when a step differs, 2 when WebKitGTK cannot be run here.
+// Opens the file from a folder with spaces and Korean letters (with --installed: the copy the
+// Windows installer put into the profile of the user, where it is), operates the form (duties, modes,
+// every refrigerant, liquids, plates, chevron angles picked from the comparison by click and by
+// keyboard, wrong inputs), and compares the report the page copies and the chevron-angle card it
+// shows after each step with what the source modules in Node compute from the same form state.
+//
+// Without --engine the file runs in WebKitGTK (on Ubuntu: gir1.2-webkit2-4.1 python3-gi
+// python3-gi-cairo xvfb). With --engine the same steps run in a Playwright browser: firefox and
+// webkit are Playwright's own builds of those engines, chromium with --channel msedge is the
+// Edge that is installed on the machine. --annotate prints the outcome as GitHub workflow commands.
+// Exit code 1 when a step differs, 2 when the engine cannot be run here.
 
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
-import { expected, diffLines, headline, outcome } from './page_lib.mjs';
+import { INSTALLED_HTML } from './build_standalone.mjs';
+import { expected, diffLines, headline, outcome, readAngleCard, angleProblems } from './page_lib.mjs';
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -23,11 +32,15 @@ const arg = (name, def) => {
 };
 const SOURCE = resolve(arg('file', join(ROOT, 'dist', 'bphe-designer.html')));
 const SHOT = arg('shot', null);
+const INSTALLED = process.argv.includes('--installed');
+const ENGINE = arg('engine', 'webkitgtk');
+const CHANNEL = arg('channel', null);
 
 // ── steps ────────────────────────────────────────────────────
 const steps = [];
 const step = (label, js) => steps.push({ label, js });
-step('default', '');
+// the reader of the chevron-angle card, the same function the Chromium checks run
+step('default', `t.angle = ${readAngleCard.toString()}`);
 for (const duty of ['evaporator', 'condenser', 'liquid']) {
   step(`${duty}`, `t.click('duty-${duty}')`);
   for (const mode of ['design', 'rating', 'performance']) {
@@ -45,6 +58,23 @@ for (const fluid of ['MEG', 'MPG', 'MEA', 'MCA', 'custom', 'water']) step(`evapo
 for (const p of plates.plates) step(`plate ${p.id}`, `t.select('f-plate-id', '${p.id}')`);
 step('plate G3-530', `t.select('f-plate-id', 'G3-530')`);
 for (const b of ['M', 'L', 'H']) step(`chevron ${b}`, `t.click('beta-${b}')`);
+// angles picked from the comparison: a click, Enter and Space on a row, a typed angle, and the same in a rating
+const picks = [];
+const pickStep = (label, js, want) => {
+  step(label, js);
+  picks.push({ label, ...want });
+};
+pickStep('angle row L 30° (click)', `t.pick('angle-table', '30')`, { betaSel: 'L', beta: 30 });
+pickStep('angle row 45° (click)', `t.pick('angle-table', '45')`, { betaSel: 'custom', beta: 45 });
+pickStep('angle row 60° (Enter)', `t.press('angle-table', '60', 'Enter')`, { betaSel: 'custom', beta: 60, focus: '60' });
+pickStep('angle row M 47.5° (Space)', `t.press('angle-table', '47.5', ' ')`, { betaSel: 'M', beta: 47.5, focus: '47.5' });
+pickStep('typed angle 52.5°', `t.click('beta-custom'); t.fill('f-beta', '52.5')`, { betaSel: 'custom', beta: 52.5, rows: 10 });
+pickStep('typed angle 75°', `t.fill('f-beta', '75')`, { betaSel: 'custom', beta: 75, rows: 10 });
+step('rating', `t.click('mode-rating')`);
+pickStep('rating: angle row H 65° (click)', `t.pick('angle-table', '65')`, { betaSel: 'H', beta: 65, rows: 9 });
+pickStep('rating: angle row 35° (Enter)', `t.press('angle-table', '35', 'Enter')`, { betaSel: 'custom', beta: 35, focus: '35' });
+pickStep('plate row G4-700 (Enter)', `t.press('compare-table', 'G4-700', 'Enter')`, { beta: 35, focus: 'G4-700', plate: 'G4-700' });
+step('design, H, G3-530 again', `t.click('mode-design'); t.click('beta-H'); t.select('f-plate-id', 'G3-530')`);
 step('duty unit USRT', `t.select('f-cases-evaporator-Qunit', 'RT')`);
 step('duty unit kcal/h', `t.select('f-cases-evaporator-Qunit', 'kcalh')`);
 step('duty unit kW', `t.select('f-cases-evaporator-Qunit', 'kW')`);
@@ -55,28 +85,85 @@ step('temperature cross', `t.fill('f-cases-evaporator-Q', '50'); t.fill('f-cases
 step('water below freezing', `t.fill('f-cases-evaporator-ref-Tsat', '-8'); t.fill('f-cases-evaporator-liq-Tout', '-2')`);
 step('example values again', `t.fill('f-cases-evaporator-ref-Tsat', '2'); t.fill('f-cases-evaporator-liq-Tout', '7')`);
 
-// ── run WebKit ───────────────────────────────────────────────
+// ── run the engine ───────────────────────────────────────────
 const work = mkdtempSync(join(tmpdir(), 'bphe-webkit-'));
-const folder = join(work, '설계 프로그램 (배포판) #1');
-mkdirSync(folder);
-const file = join(folder, `BPHE 설계 계산서 v${VERSION}.html`);
-copyFileSync(SOURCE, file);
+let file;
+if (INSTALLED) {
+  file = join(process.env.LOCALAPPDATA ?? '', 'Programs', 'BPHE Designer', INSTALLED_HTML);
+  if (!existsSync(file)) {
+    console.error(`${file} is not there: install the program first`);
+    process.exit(2);
+  }
+} else {
+  const folder = join(work, '설계 프로그램 (배포판) #1');
+  mkdirSync(folder);
+  file = join(folder, `BPHE 설계 계산서 v${VERSION}.html`);
+  copyFileSync(SOURCE, file);
+}
 const stepsPath = join(work, 'steps.json');
 const outPath = join(work, 'out.json');
 writeFileSync(stepsPath, JSON.stringify(steps));
 
-const python = ['/usr/bin/python3.12', '/usr/bin/python3'].find((p) => existsSync(p) && spawnSync(p, ['-c', 'import gi'], { encoding: 'utf8' }).status === 0);
-if (!python || spawnSync('sh', ['-c', 'command -v xvfb-run']).status !== 0) {
-  console.error('WebKitGTK cannot be run here: install gir1.2-webkit2-4.1 python3-gi python3-gi-cairo xvfb');
-  process.exit(2);
-}
 const t0 = Date.now();
-const run = spawnSync('xvfb-run', ['-a', python, join(ROOT, 'tools', 'webkit_run.py'), file, stepsPath, outPath, ...(SHOT ? [resolve(SHOT)] : [])], { encoding: 'utf8', timeout: 1800e3 });
-if (!existsSync(outPath)) {
-  console.error(`the WebKit driver did not finish:\n${run.stdout}\n${run.stderr}`);
-  process.exit(2);
+let rec;
+if (ENGINE === 'webkitgtk') {
+  const python = ['/usr/bin/python3.12', '/usr/bin/python3'].find((p) => existsSync(p) && spawnSync(p, ['-c', 'import gi'], { encoding: 'utf8' }).status === 0);
+  if (!python || spawnSync('sh', ['-c', 'command -v xvfb-run']).status !== 0) {
+    console.error('WebKitGTK cannot be run here: install gir1.2-webkit2-4.1 python3-gi python3-gi-cairo xvfb');
+    process.exit(2);
+  }
+  const run = spawnSync('xvfb-run', ['-a', python, join(ROOT, 'tools', 'webkit_run.py'), file, stepsPath, outPath, ...(SHOT ? [resolve(SHOT)] : [])], { encoding: 'utf8', timeout: 1800e3 });
+  if (!existsSync(outPath)) {
+    console.error(`the WebKit driver did not finish:\n${run.stdout}\n${run.stderr}`);
+    process.exit(2);
+  }
+  rec = JSON.parse(readFileSync(outPath, 'utf8'));
+  rec.engine = `WebKitGTK ${rec.webkit}`;
+} else {
+  // the same steps through Playwright: the page-side script is the one the WebKitGTK driver uses
+  const [errorHook, helpers] = readFileSync(join(ROOT, 'tools', 'page_driver.js'), 'utf8').split('// ---- helpers ----\n');
+  let browser;
+  try {
+    const playwright = createRequire(import.meta.url)('playwright');
+    if (!playwright[ENGINE]) throw new Error(`no engine ${ENGINE}`);
+    browser = await playwright[ENGINE].launch(CHANNEL ? { channel: CHANNEL } : {});
+  } catch (e) {
+    console.error(`${ENGINE}${CHANNEL ? ` (${CHANNEL})` : ''} cannot be run here: ${e.message.split('\n')[0]}`);
+    process.exit(2);
+  }
+  rec = { requests: [], steps: [], engine: `${ENGINE}${CHANNEL ? ` (${CHANNEL})` : ''} ${browser.version()}` };
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.setOffline(true);
+  await context.addInitScript(errorHook);
+  const page = await context.newPage();
+  page.on('request', (r) => rec.requests.push(r.url()));
+  const settledInPage = async () => {
+    for (let i = 0; i < 900; i++) {
+      if (await page.evaluate('window.__t.settled()')) return;
+      await page.waitForTimeout(100);
+    }
+    (rec.driver_errors ??= []).push('timeout waiting for the page to settle');
+  };
+  try {
+    await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
+    await page.waitForTimeout(500);
+    rec.started = String(await page.evaluate('window.__bpheStarted === true'));
+    rec.userAgent = await page.evaluate('navigator.userAgent');
+    await page.evaluate(helpers);
+    await page.waitForTimeout(300);
+    await settledInPage();
+    for (const s of steps) {
+      await page.evaluate(`(function(){ var t = window.__t; ${s.js}; return 'ok'; })()`);
+      await page.waitForTimeout(300); // the page debounces typing by 220 ms
+      await settledInPage();
+      rec.steps.push({ ...JSON.parse(await page.evaluate('window.__t.snapshot()')), label: s.label });
+    }
+    if (SHOT) await page.screenshot({ path: resolve(SHOT) });
+  } catch (e) {
+    (rec.driver_errors ??= []).push(e.message.split('\n')[0]);
+  }
+  await browser.close();
 }
-const rec = JSON.parse(readFileSync(outPath, 'utf8'));
 rmSync(work, { recursive: true, force: true });
 
 // ── compare ──────────────────────────────────────────────────
@@ -91,6 +178,7 @@ check('only the file itself was requested', rec.requests.length === 1 && rec.req
 check('the driver ran every step', rec.steps.length === steps.length && !rec.driver_errors, `${rec.steps.length}/${steps.length} ${JSON.stringify(rec.driver_errors ?? [])}`);
 const lines = [];
 let refused = 0;
+let angleCards = 0;
 for (const s of rec.steps) {
   check(`${s.label}: no script error`, (s.errors ?? []).length === 0, (s.errors ?? []).join('\n'));
   check(`${s.label}: no broken text`, !s.bad, s.bad);
@@ -108,13 +196,32 @@ for (const s of rec.steps) {
     const diff = diffLines(s.text, exp.text);
     check(`${s.label}: copied report equals the report of the sources`, diff.length === 0, diff.slice(0, 3).join('\n'));
     check(`${s.label}: headline equals the sources`, s.hero.replace(/−/g, '-') === headline(exp.vm), `page "${s.hero}", node "${headline(exp.vm)}"`);
+    if (!s.angle) check(`${s.label}: the angle card was read`, false);
+    else {
+      const angle = await angleProblems(s.state, s.angle);
+      check(`${s.label}: the chevron-angle card equals the sources`, angle.problems.length === 0, angle.problems.join('\n'));
+      if (angle.applies) angleCards++;
+    }
+    const want = picks.find((p) => p.label === s.label);
+    if (want) {
+      const st = JSON.parse(s.state);
+      check(`${s.label}: the angle is in the form`, st.beta === want.beta && (!want.betaSel || st.betaSel === want.betaSel), `${st.betaSel} ${st.beta}`);
+      if (want.focus) check(`${s.label}: the focus is back on that row`, s.focus === want.focus, s.focus);
+      if (want.rows) check(`${s.label}: ${want.rows} rows`, s.angle?.rows.length === want.rows, String(s.angle?.rows.length));
+      if (want.plate) check(`${s.label}: the plate is in the form`, st.plate.id === want.plate, st.plate.id);
+    }
   }
   lines.push(`${s.label}: ${outcome(exp)}`);
 }
 
-console.log(`WebKitGTK ${rec.webkit} — ${rec.userAgent}`);
-console.log(`${rec.steps.length} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s (${rec.steps.length - refused} results, ${refused} refusals)`);
+console.log(`${rec.engine} — ${rec.userAgent}`);
+console.log(`${rec.steps.length} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s (${rec.steps.length - refused} results, ${refused} refusals, ${angleCards} angle comparisons compared)`);
 if (process.argv.includes('--verbose')) for (const l of lines) console.log('  ' + l);
 for (const f of failed.slice(0, 30)) console.log('  FAIL ' + f);
 console.log(`${checks} checks, ${failed.length} failed`);
+if (process.argv.includes('--annotate')) {
+  const oneLine = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.log(`::notice title=Step check in ${oneLine(rec.engine)}::${rec.steps.length} steps, ${checks} checks, ${failed.length} failed`);
+  failed.slice(0, 8).forEach((f) => console.log(`::error title=Step check in ${oneLine(rec.engine)}::${oneLine(f.slice(0, 1200))}`));
+}
 process.exit(failed.length ? 1 : 0);

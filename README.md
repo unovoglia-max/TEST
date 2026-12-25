@@ -1,6 +1,6 @@
 # BPHE 설계 계산서
 
-브레이징 판형 열교환기(BPHE)의 **예비 설계·검토용** 열설계 프로그램입니다. 조건을 넣으면 필요한 판 수, 전열면적 여유율, 양측 압력강하를 계산하고 온도–열량 선도와 판 수별 비교 그래프를 그립니다. 설치 없이 브라우저에서 돌아가며, 계산은 모두 사용자 컴퓨터에서 이루어집니다.
+브레이징 판형 열교환기(BPHE)의 **예비 설계·검토용** 열설계 프로그램입니다. 조건을 넣으면 필요한 판 수, 전열면적 여유율, 양측 압력강하를 계산하고 온도–열량 선도, 판 수별 비교, 쉐브론 각별 비교 그래프를 그립니다. 브라우저에서 돌아가며, 계산은 모두 사용자 컴퓨터에서 이루어집니다.
 
 ![증발기 설계 화면](docs/screens/01-evaporator.png)
 
@@ -8,19 +8,33 @@
 
 ## 바로 쓰기
 
-**내려받아 여는 것이 전부입니다.** 실행 파일(exe)이 아니라 웹 문서(HTML) 한 개라서 설치도, 관리자 권한도, 인터넷 연결도 필요 없습니다.
+프로그램 본체는 웹 문서(HTML) 한 개입니다. 실행 파일(exe)이 아니어서 관리자 권한도 인터넷 연결도 필요 없습니다. 풀어서 바로 여는 묶음(ZIP)과, 시작 메뉴·바탕화면에 바로 가기를 만들어 주는 Windows 설치 파일(MSI) 두 가지로 배포합니다. 들어 있는 프로그램은 같습니다.
 
 | 방법 | 절차 |
 |---|---|
-| 배포용 묶음 | [`dist/BPHE-Designer-v1.1.0.zip`](dist/BPHE-Designer-v1.1.0.zip) (약 0.55 MB)을 내려받아 풀고 `BPHE-Designer-v1.1.0.html`을 더블클릭합니다. 사용 안내(`README.txt`)가 함께 들어 있습니다. 다른 사람에게 보낼 때는 이 ZIP을 그대로 보내면 됩니다. |
-| 파일 하나만 | [`dist/bphe-designer.html`](dist/bphe-designer.html) (약 1.4 MB)을 내려받아 더블클릭합니다. ZIP 안의 파일과 내용이 같습니다. |
+| 배포용 묶음 (ZIP) | [`dist/BPHE-Designer-v1.2.0.zip`](dist/BPHE-Designer-v1.2.0.zip) (약 0.55 MB)을 내려받아 풀고 `BPHE-Designer-v1.2.0.html`을 더블클릭합니다. 사용 안내(`README.txt`)가 함께 들어 있습니다. 보안 경고가 가장 적은 방법입니다. |
+| Windows 설치 파일 (MSI) | [`dist/BPHE-Designer-v1.2.0.msi`](dist/BPHE-Designer-v1.2.0.msi) (약 0.63 MB)를 더블클릭합니다. 현재 사용자용으로 설치되고, 시작 메뉴와 바탕화면의 "BPHE Designer" 바로 가기로 엽니다. 관리자 권한을 요구하지 않습니다. **서명되지 않은 파일이라 Windows가 경고할 수 있습니다.** [아래 설명](#windows-설치-파일msi)을 먼저 읽어 주세요. |
+| 파일 하나만 | [`dist/bphe-designer.html`](dist/bphe-designer.html) (약 1.4 MB)을 내려받아 더블클릭합니다. ZIP과 MSI 안의 파일과 내용이 같습니다. |
 | 소스로 실행 | Node.js 18 이상에서 `npm start` 후 <http://localhost:8080> 을 엽니다. 실행에는 추가 패키지가 필요 없습니다. |
 
 - **동작 환경**: Edge·Chrome 86 이상, Firefox 78 이상, Safari 14.1 이상(2021년 이후 버전). Internet Explorer에서는 동작하지 않습니다.
-- **묶음에 들어 있는 것**: HTML 문서 1개와 안내문(txt) 1개뿐입니다. exe, msi, bat 같은 실행 파일은 없습니다. 물성 데이터와 프로그램이 모두 그 HTML 안에 들어 있고, 글꼴은 시스템 글꼴을 씁니다.
+- **묶음(ZIP)에 들어 있는 것**: HTML 문서 1개와 안내문(txt) 1개뿐입니다. exe, bat 같은 실행 파일은 없습니다. 물성 데이터와 프로그램이 모두 그 HTML 안에 들어 있고, 글꼴은 시스템 글꼴을 씁니다.
 - **외부 통신 없음**: 계산은 브라우저 안에서만 이루어지고, 파일에 넣은 보안 정책(CSP)이 외부 접속을 막습니다. 마지막 입력값은 그 컴퓨터의 브라우저에만 저장됩니다.
-- **보안 프로그램**: 일부 메일 시스템은 `.html` 첨부를 차단하므로 ZIP으로 보내는 편이 안전합니다. 상용 백신(V3, 알약, Windows Defender 등)으로 직접 검사해 보지는 못했습니다. 파일에는 난독화 코드나 `eval`, 외부 주소가 없습니다.
-- **파일 확인**: [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt)에 두 파일의 SHA-256 값이 있습니다. 빌드는 재현 가능해서 `npm run build`로 같은 바이트가 다시 만들어집니다.
+- **파일 확인**: [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt)에 세 파일의 SHA-256 값이 있습니다. 빌드는 재현 가능해서 `npm run build`로 같은 바이트가 다시 만들어집니다(MSI는 `wixl`이 있을 때).
+
+### Windows 설치 파일(MSI)
+
+설치 파일은 프로그램(HTML 한 개)과 안내문을 `%LOCALAPPDATA%\Programs\BPHE Designer`에 복사하고 시작 메뉴와 바탕화면에 바로 가기를 만듭니다. 그 밖의 일은 하지 않습니다. 실행 파일·스크립트·서비스·자동 실행 등록·파일 형식 연결이 없고, 관리자 권한을 요구하지 않습니다. 새 버전의 MSI를 실행하면 이전 버전을 대체하고, 제거는 Windows 설정의 "설치된 앱"에서 합니다.
+
+쓰기 전에 알아둘 것이 있습니다.
+
+- **서명되어 있지 않습니다.** 인터넷에서 내려받은 서명 없는 MSI는 exe와 똑같이 Windows SmartScreen의 "Windows의 PC 보호" 경고나 "알 수 없는 게시자" 표시를 받을 수 있고, 메일·사내 보안 장비가 첨부를 차단하는 경우가 많습니다. 이 경고는 파일의 내용이 아니라 서명과 평판으로 정해지므로, exe를 MSI로 바꾸는 것만으로는 없어지지 않습니다. 없애려면 조직의 코드 서명 인증서로 서명해야 합니다.
+- **경고 없이 배포하려면 ZIP이 낫습니다.** HTML 문서는 실행 파일이 아니어서 위 경고의 대상이 아닙니다.
+- 설치가 끝났다는 안내 창이 없습니다. 진행 표시가 잠깐 보였다 사라지고 바로 가기가 생기면 끝난 것입니다.
+
+확인한 범위: 패키지의 내용과 규칙은 시험이 파일을 직접 읽어 확인하고, 설치·재설치·복구·제거·업그레이드·다운그레이드 거부는 Wine 9.0(Linux의 Windows 호환 계층)에서 점검했습니다. Wine은 Windows가 아니며, 실제 Windows에서는 아직 실행해 보지 못했습니다. SmartScreen 평판과 상용 백신의 반응은 확인하지 못했습니다.
+
+설치되는 항목, 명령줄 사용법, 만드는 법, 확인한 범위는 [docs/installer.md](docs/installer.md)에 있습니다.
 
 ### 작동 화면
 
@@ -31,6 +45,7 @@
 | "계산서 저장"으로 만든 파일 | [docs/screens/04-saved-sheet.png](docs/screens/04-saved-sheet.png) |
 | 휴대폰 화면 | [입력](docs/screens/05-phone.png), [결과](docs/screens/06-phone-result.png) |
 | 액–액, 어두운 테마 | [docs/screens/07-liquid-dark.png](docs/screens/07-liquid-dark.png) |
+| 쉐브론 각 비교 | [docs/screens/08-chevron-angle.png](docs/screens/08-chevron-angle.png) |
 
 그림은 `node tools/screenshots.mjs`가 배포 파일을 네트워크 없이 열어 찍은 것입니다.
 
@@ -49,6 +64,7 @@
   - 필요 판 수 또는 여유율, 총괄 열전달계수, 유효 평균온도차, 압력강하(채널 마찰·포트·가속·정수두 분해)
   - 온도–열량 선도와 최소 접근온도차 위치, 구간(과열 제거·응축·과냉 / 예열·증발·과열)별 열량·면적 비율
   - 판 수에 따른 여유율·압력강하 변화, 판형 라이브러리 전체 비교
+  - **쉐브론 각 비교**: 같은 조건과 판형에서 각만 30°~65°로 바꿔 다시 설계(또는 검토)한 표와 그래프. 판 수가 가장 적은 각을 알려 주고, 표의 행을 누르면 그 각이 입력에 적용됩니다
   - 검토 의견: 동결 위험, 포트 압력강하 비중, 포트 유속, 상관식 범위 이탈, 압력강하가 판 수를 지배하는 경우, 암모니아의 구리 브레이징 금지 등
 - **내보내기**: 결과를 탭 구분 텍스트로 복사(엑셀에 붙여 넣기), 계산서를 HTML 파일로 저장(브라우저에서 인쇄하면 PDF)
 
@@ -57,6 +73,7 @@
 - **열량을 정하는 방법**은 세 가지입니다. 열량을 직접 넣거나, 한쪽 유체의 유량과 출구 온도로 계산하게 합니다. 나머지 값(다른 쪽 유량 또는 출구 온도)은 열수지로 구합니다.
 - **증발온도**는 출구(흡입측) 이슬점, **응축온도**는 입구 이슬점 기준입니다. 응축기의 토출가스 온도가 응축온도와 같으면 포화 증기로 계산하고, 더 낮으면 입력 오류입니다. 압력강하에 따른 포화온도 변화는 계산에 반영됩니다. R407C·R454C처럼 온도 구배가 큰 혼합냉매는 이 정의 때문에 평균 온도 기준의 제조사 자료와 조건이 달라 보일 수 있습니다.
 - **쉐브론 각 β는 유동 방향 기준**입니다. 큰 각(H)이 열전달과 압력강하가 모두 큰 판입니다. 제조사에 따라 각을 수평 기준으로 적는 곳이 있으니 확인하세요.
+- **쉐브론 각 고르기**: 각을 키우면 열전달계수가 커져 면적은 줄지만 압력강하가 더 빨리 커집니다. 허용 압력강하가 넉넉하면 큰 각이, 빠듯하면 작은 각이 판 수가 적게 나옵니다. 결과 화면의 "쉐브론 각 비교"가 이 맞바꿈을 숫자로 보여 줍니다. 다만 실제 판은 제조사가 만드는 각(대개 H, L과 둘을 섞은 M)으로만 나오므로, 중간 각의 결과는 경향을 보는 용도입니다. 식과 한계는 [docs/theory.md §2.6](docs/theory.md#26-쉐브론-각의-영향과-선정)에 있습니다.
 - **여유율**은 `설치 면적 ÷ 필요 면적 − 1`입니다. 오염계수를 따로 넣었다면 여유율에 이미 반영됩니다.
 - **제조사 자료에 맞추기**: 실제 판의 치수(프레스 깊이, 피치, 판당 면적)를 "판 치수 직접 수정"에 넣고, 제조사 선정 결과 한두 점과 맞도록 "보정과 고급 설정"의 열전달·압력강하 보정계수를 조정하세요. 그 뒤 조건을 바꿔 가며 쓰는 것이 이 프로그램을 가장 믿을 만하게 쓰는 방법입니다.
 
@@ -121,25 +138,26 @@
 ## 개발
 
 ```
-npm test          # 단위 시험 139개 (Node 내장 시험 러너, 추가 패키지 없음)
+npm test          # 단위 시험 160개 (Node 내장 시험 러너, 추가 패키지 없음)
 npm start         # 로컬 서버 (http://localhost:8080)
 npm install       # 단일 파일 빌드에만 필요 (esbuild)
-npm run build     # dist/ 에 배포 파일 3개 생성 (HTML, ZIP, SHA256SUMS)
-npm run stress -- --seed 1 --count 1500    # 무작위 대량 시험 (2회차)
-npm run stress -- --extremes               # 극단값 전수 점검 (9회차, 용도별로는 --duty evaporator 등)
+npm run build     # dist/ 에 배포 파일 생성 (HTML, ZIP, MSI, SHA256SUMS). MSI는 wixl(msitools)이 있을 때
+npm run stress -- --seed 1 --count 1500    # 무작위 대량 시험
+npm run stress -- --extremes               # 극단값 전수 점검 (용도별로는 --duty evaporator 등)
 ```
 
-브라우저를 쓰는 검증 도구는 Playwright(Chromium)가 따로 필요합니다. 프로젝트 의존성에는 넣지 않았습니다.
+브라우저를 쓰는 검증 도구는 Playwright가 따로 필요합니다. 프로젝트 의존성에는 넣지 않았습니다. MSI를 만들려면 `wixl`과 `msitools`가, Wine에서 설치를 점검하려면 `wine`이 필요합니다([docs/installer.md](docs/installer.md)).
 
 | 도구 | 하는 일 |
 |---|---|
-| `node tools/browser_check.mjs` | 배포 파일 전수 시험 (4회차) |
-| `node tools/browser_monkey.mjs --seed 1 --steps 300` | 무작위 조작 시험 (5회차) |
-| `node tools/engine_check.mjs --seed 5 --count 300` | 다른 자바스크립트 엔진과 대조. `jsc`, `js115` 셸이 있으면 사용 (7회차) |
-| `node tools/webkit_check.mjs` | WebKitGTK에서 배포 파일 실행. 파이썬 `gi`와 WebKit2GTK 4.1 필요 (7회차) |
-| `node tools/dump_solution.mjs > s.json` 후 `python tools/verify_coolprop.py s.json` | CoolProp 독립 재계산 (3회차) |
+| `node tools/browser_check.mjs` | 배포 파일 전수 시험. `--channel msedge`로 Edge에서 |
+| `node tools/browser_monkey.mjs --seed 1 --steps 300` | 무작위 조작 시험 |
+| `node tools/engine_check.mjs --seed 5 --count 300` | 다른 자바스크립트 엔진과 대조. `jsc`, `js115` 셸이 있으면 사용 |
+| `node tools/webkit_check.mjs` | 배포 파일을 단계별로 조작하며 Node 계산과 대조. 기본은 WebKitGTK(파이썬 `gi`와 WebKit2GTK 4.1 필요), `--engine chromium\|firefox\|webkit`은 Playwright의 브라우저, `--installed`는 MSI로 설치된 파일 |
+| `node tools/dump_solution.mjs > s.json` 후 `python tools/verify_coolprop.py s.json` | CoolProp 독립 재계산 |
 | `node tools/source_check.mjs` | 소스판(`npm start`가 띄우는 여러 파일 형태)을 브라우저에서 열어 Node 계산과 대조 |
 | `node tools/screenshots.mjs` | 작동 화면 그림 |
+| `node tools/build_msi.mjs`, `node tools/msi_install_check.mjs`, `tools/windows_checks.ps1` | MSI 만들기와 설치 점검 ([docs/installer.md](docs/installer.md)) |
 
 물성 표를 다시 만들려면 CoolProp이 필요합니다.
 
@@ -158,9 +176,11 @@ python3 -m venv .venv && .venv/bin/pip install CoolProp numpy
 | `js/core/fluids/` | 물성 표 보간 |
 | `js/ui/` | 입력 폼, 결과 표, 그래프 |
 | `data/` | 물성 표와 판형 라이브러리 (JSON). `data/plates.json`을 고치면 판형을 추가할 수 있습니다 |
-| `tools/` | 물성 표 생성, 혼합 규칙 벤치마크, 로컬 서버, 단일 파일 빌드, 검증 도구 |
-| `tests/` | 단위 시험과 기준값. `regression.test.mjs`·`review.test.mjs`·`extremes.test.mjs`는 검증에서 나온 결함의 재현 조건입니다 |
+| `tools/` | 물성 표 생성, 혼합 규칙 벤치마크, 로컬 서버, 단일 파일·ZIP·MSI 빌드, 검증 도구 |
+| `installer/` | MSI 패키지 정의(`bphe.wxs`)와 아이콘 |
+| `tests/` | 단위 시험과 기준값. `regression.test.mjs`·`review.test.mjs`·`extremes.test.mjs`는 검증에서 나온 결함의 재현 조건입니다. `tests/fixtures/`는 업그레이드 점검용 시험 설치 파일입니다 |
 | `dist/` | 배포 파일 (빌드 결과물을 저장소에 함께 둡니다) |
 | `docs/theory.md` | 식, 정의, 검증 내용 |
+| `docs/installer.md` | Windows 설치 파일: 설치되는 것, 보안 경고, 만드는 법, 확인한 범위 |
 
 물성 데이터는 [CoolProp](http://www.coolprop.org) (MIT 라이선스)로 계산한 값입니다.

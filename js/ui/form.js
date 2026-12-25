@@ -196,9 +196,14 @@ export function renderDynamic(root, state, base) {
   root.querySelector('#count-row').innerHTML = count;
 
   root.querySelector('#mode-hint').textContent = MODE_HINT[mode];
-  root.querySelector('#beta-custom-row').hidden = state.betaSel !== 'custom';
+  showCustomAngle(root, state);
   fillValues(root, state);
   updateHints(root, state, base);
+}
+
+/** The field for a chevron angle typed in is there only while "직접" is selected. */
+export function showCustomAngle(root, state) {
+  root.querySelector('#beta-custom-row').hidden = state.betaSel !== 'custom';
 }
 
 /** Options of the plate select; called once the library is loaded. */

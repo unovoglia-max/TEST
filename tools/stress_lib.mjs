@@ -20,8 +20,8 @@
 
 import { defaultState, restoreState, knownOptions, plateStateFromRecord, CHEVRON_PRESETS } from '../js/ui/state.js';
 import { buildCase } from '../js/ui/case.js';
-import { solveCase, assess, meets, candidateCounts, ratePoint, scanCounts, designRow, bestRow } from '../js/core/design.js';
-import { describe, textReport, tqSpec, scanSpecs } from '../js/ui/results.js';
+import { solveCase, assess, meets, candidateCounts, ratePoint, scanCounts, designRow, bestRow, angleRow, sweepAngles, fewestPlates } from '../js/core/design.js';
+import { describe, textReport, tqSpec, scanSpecs, angleSpecs, angleFinding } from '../js/ui/results.js';
 import { valueAxis } from '../js/ui/charts.js';
 import { getRefrigerant } from '../js/core/fluids/refrigerant.js';
 import { makeWater, makeSolution } from '../js/core/fluids/liquid.js';
@@ -439,7 +439,8 @@ const hashResult = (r) =>
 /**
  * Run one state through the whole pipeline and check it.
  * Returns { kind: 'ok' | 'infeasible' | 'rejected' | 'FAIL', failures: [...], ... }.
- * opts.deep adds the slower cross-checks (brute-force minimality, scan, plate comparison).
+ * opts.deep adds the slower cross-checks (brute-force minimality, scan, chevron-angle comparison);
+ * opts.compare adds every angle of the angle comparison and the plate comparison.
  */
 export async function runState(state, base, opts = {}) {
   const failures = [];
@@ -555,17 +556,44 @@ export async function runState(state, base, opts = {}) {
       // the two charts over the plate count: an axis that can be drawn, whatever the limits are
       const few = [counts[0], out.N, counts[counts.length - 1]].filter((N, i, a) => a.indexOf(N) === i).sort((a, b) => a - b);
       const points = few.map((N) => (N === out.N ? at : ratePoint(c, out.prob, N)));
-      for (const [name, spec] of Object.entries(scanSpecs(c, out, points))) {
+      // a chart specification: an axis that can be drawn, whatever the limits are, and text that can be shown
+      const chartOk = (what, spec, texts) => {
         const ys = spec.series.flatMap((sr) => sr.points.filter(Boolean).map((p) => p[1]));
-        if (!ys.every(isNum)) fail(`${name} chart over the plate count: a point is not finite`);
+        if (!ys.every(isNum)) fail(`${what}: a point is not finite`);
         const axis = valueAxis(ys, { include: spec.y.include, floor: spec.y.floor, refs: spec.hRefs });
-        if (!(isNum(axis.lo) && isNum(axis.hi) && axis.hi > axis.lo)) fail(`${name} chart over the plate count: axis ${axis.lo} .. ${axis.hi}`);
-        if (ys.length && !(axis.lo <= Math.min(...ys) && axis.hi >= Math.max(...ys))) fail(`${name} chart over the plate count: the axis cuts off a point`);
-        for (const ref of axis.refs) if (ref.place === 'line' && !(ref.y >= axis.lo && ref.y <= axis.hi)) fail(`${name} chart: reference line ${ref.y} is outside the axis`);
+        if (!(isNum(axis.lo) && isNum(axis.hi) && axis.hi > axis.lo)) fail(`${what}: axis ${axis.lo} .. ${axis.hi}`);
+        if (ys.length && !(axis.lo <= Math.min(...ys) && axis.hi >= Math.max(...ys))) fail(`${what}: the axis cuts off a point`);
+        for (const ref of axis.refs) if (ref.place === 'line' && !(ref.y >= axis.lo && ref.y <= axis.hi)) fail(`${what}: reference line ${ref.y} is outside the axis`);
         const chartText = [];
-        textTree([spec.hRefs, spec.table.rows, spec.tooltip(0)], name, chartText);
-        if (chartText.length) fail(`${name} chart text: ${chartText.slice(0, 2).join('; ')}`);
+        textTree(texts, what, chartText);
+        if (chartText.length) fail(`${what} text: ${chartText.slice(0, 2).join('; ')}`);
+      };
+      for (const [name, spec] of Object.entries(scanSpecs(c, out, points))) chartOk(`${name} chart over the plate count`, spec, [spec.hRefs, spec.table.rows, spec.tooltip(0)]);
+
+      // The chevron-angle comparison: the row of the case's own angle repeats the result, every row is
+      // complete or says why not, and the sentence and the two charts made of the rows can be shown.
+      const angles = opts.compare ? sweepAngles(c.beta) : [...new Set([30, 47.5, 65, c.beta])].sort((a, b) => a - b);
+      const arows = angles.map((b) => angleRow(c, b, out.prob));
+      const own = arows.find((x) => x.beta === c.beta);
+      if (!own) fail('angle comparison: the angle of the case is not among the rows');
+      else {
+        const same = own.feasible === r.feasible && own.N === out.N && (!r.feasible || (own.margin === r.margin && own.area === r.Aavail && own.dpHot === r.hot.dp.total && own.dpCold === r.cold.dp.total && own.U === r.Uavg));
+        if (!same) fail(`angle comparison: the row of the present angle (${own.N} plates, margin ${own.margin}) differs from the result (${out.N} plates, margin ${r.margin})`);
+        const meetsCase = out.mode === 'design' ? out.found : out.check.ok && r.converged === true;
+        if (own.found !== meetsCase) fail(`angle comparison: the row of the present angle says ${own.found}, the result ${meetsCase}`);
       }
+      for (const row of arows) {
+        if (row.feasible && !(isNum(row.margin) && isNum(row.dpHot) && isNum(row.dpCold) && row.U > 0 && row.area > 0 && Number.isInteger(row.N) && row.N >= 3)) fail(`angle row ${row.beta} is incomplete`);
+        if (row.found && !row.feasible) fail(`angle row ${row.beta} is marked as a solution without a result`);
+        if (!row.found && !row.limiting) fail(`angle row ${row.beta} gives no reason`);
+        if (out.mode === 'rating' && row.N !== c.N && row.limiting !== 'spec') fail(`angle row ${row.beta}: a rating changed the plate count`);
+      }
+      const fewest = fewestPlates(arows);
+      const solved = arows.filter((x) => x.found);
+      if (fewest.some((x) => !x.found) || (solved.length > 0) !== (fewest.length > 0) || solved.some((x) => x.N < fewest[0].N)) fail('angle comparison: the rows with the fewest plates are not the fewest');
+      const sentence = angleFinding(c, arows);
+      if (!(typeof sentence === 'string' && sentence.length > 8 && /[가-힣]/.test(sentence)) || BAD_TEXT.test(sentence)) fail(`angle comparison: finding "${sentence}"`);
+      for (const [name, spec] of Object.entries(angleSpecs(c, arows))) chartOk(`${name} chart over the chevron angle`, spec, [spec.hRefs ?? [], arows.map((_, i) => spec.tooltip(i)), spec.marks, spec.empty]);
       if (opts.compare) {
         const rows = base.plates.map((p) => designRow(c, p));
         const best = bestRow(rows);

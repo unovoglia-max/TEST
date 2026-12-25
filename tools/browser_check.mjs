@@ -20,7 +20,8 @@ import { pathToFileURL } from 'node:url';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { defaultState, STORAGE_KEY } from '../js/ui/state.js';
 import { VERSION } from '../js/ui/version.js';
-import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, stickingOut } from './page_lib.mjs';
+import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, anglesVersusSources, stickingOut, launchOptions, annotate } from './page_lib.mjs';
+import { ANGLE_SWEEP } from '../js/core/design.js';
 
 let chromium;
 try {
@@ -50,7 +51,7 @@ copyFileSync(SOURCE, FILE);
 const URL = pathToFileURL(FILE).href;
 
 // ── bookkeeping ──────────────────────────────────────────────
-const tally = { checks: 0, failed: 0, sections: [] };
+const tally = { checks: 0, failed: 0, sections: [], failures: [] };
 let section = null;
 const problems = []; // console errors, page errors, requests: anything the page should not do
 function begin(id, title) {
@@ -64,13 +65,14 @@ function check(name, ok, detail = '') {
   if (ok) return true;
   tally.failed++;
   section.failed++;
+  tally.failures.push(`[${section.id}] ${name}${detail ? `: ${String(detail).slice(0, 600)}` : ''}`);
   console.log(`  FAIL [${section.id}] ${name}${detail ? '\n       ' + String(detail).split('\n').join('\n       ') : ''}`);
   return false;
 }
 const note = (text) => section.notes.push(text);
 const wanted = (id) => !ONLY.length || ONLY.includes(id);
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(launchOptions());
 
 /** A fresh browser profile with the page opened. Everything the page does wrong is recorded. */
 async function open(opts = {}, { url = URL, wait = true, init = null, offline = true } = {}) {
@@ -724,7 +726,7 @@ if (wanted('N')) {
   begin('N', '입력 오류 상태의 복사·저장, 계산 도중의 저장 (독립 검토에서 나온 항목)');
   const toastText = (page) => page.evaluate(() => (document.querySelector('#toast').hidden ? null : document.querySelector('#toast').textContent));
   const busy = (page) =>
-    page.evaluate(() => ['#scan-card', '#compare-card'].filter((s) => !document.querySelector(s).hidden && /계산 중/.test(document.querySelector(s).textContent)).length);
+    page.evaluate(() => ['#scan-card', '#angle-card', '#compare-card'].filter((s) => !document.querySelector(s).hidden && /계산 중/.test(document.querySelector(s).textContent)).length);
   const Tin = '#f-cases-evaporator-liq-Tin';
 
   // 1. with an input error on screen the old result must not leave the page unmarked
@@ -768,10 +770,11 @@ if (wanted('N')) {
     note(`입력 오류가 난 순간 "계산 중"이던 카드 ${during}개`);
     check('the error arrived while the background work was running', during > 0);
     const finished = await page
-      .waitForFunction(() => !/계산 중/.test(document.querySelector('#scan-card').textContent + document.querySelector('#compare-card').textContent), null, { timeout: 20000 })
+      .waitForFunction(() => !/계산 중/.test(['#scan-card', '#angle-card', '#compare-card'].map((s) => document.querySelector(s).textContent).join(' ')), null, { timeout: 30000 })
       .then(() => true, () => false);
-    check('the interrupted scan and comparison finish instead of saying "계산 중" for good', finished);
+    check('the interrupted scan and comparisons finish instead of saying "계산 중" for good', finished);
     check('the scan chart and all nine comparison rows are there', (await page.locator('#scan-margin svg').count()) === 1 && (await page.locator('#compare-table tbody tr').count()) === plates.plates.length);
+    check('the angle comparison is complete too', (await page.locator('#angle-table tbody tr.clickable').count()) === ANGLE_SWEEP.length && (await page.locator('#angle-main svg, #angle-dp svg').count()) === 2);
     check('the result is still marked as belonging to earlier inputs', await page.evaluate(() => document.querySelector('#results').classList.contains('stale') && !document.querySelector('#banner').hidden));
     await ctx.close();
   }
@@ -788,6 +791,7 @@ if (wanted('N')) {
     const sheet = await ctx.newPage();
     await sheet.setContent(saved);
     check('the saved sheet holds the scan chart and all nine comparison rows', (await sheet.locator('#scan-margin svg').count()) === 1 && (await sheet.locator('#compare-table tbody tr').count()) === plates.plates.length);
+    check('the saved sheet holds the whole angle comparison', (await sheet.locator('#angle-table tbody tr').count()) === ANGLE_SWEEP.length && (await sheet.locator('#angle-main svg, #angle-dp svg').count()) === 2 && (await sheet.locator('#angle-note').textContent()).length > 10);
     await sheet.close();
     check('the page itself is finished too', (await busy(page)) === 0);
     await compare(page, 'after saving during the calculation');
@@ -950,7 +954,258 @@ if (wanted('O')) {
   note('허용 압력강하 6칸 × 4가지, 사용자 정의 액체 8가지, 판 치수 5가지, 320 px 화면 5가지 상태');
 }
 
+// ═════════════════════════════════════════════════════════════
+if (wanted('P')) {
+  begin('P', '쉐브론 각 비교: 표·문장·그래프, 행으로 각 적용, 저장한 계산서');
+  const angles = async (page, label) => {
+    const res = await anglesVersusSources(page);
+    check(`${label}: the angle card equals the sources`, res.problems.length === 0, res.problems.join('\n'));
+    return res;
+  };
+  const rowKeys = (res) => res.shown.rows.map((r) => r.key).join(' ');
+  const sweep = ANGLE_SWEEP.join(' ');
+  const toastText = (page) => page.evaluate(() => (document.querySelector('#toast').hidden ? null : document.querySelector('#toast').textContent));
+  const heroN = (page) => page.evaluate(() => document.querySelector('#hero-value').textContent.trim());
+  const row = (page, key) => page.locator(`#angle-table tbody tr[data-key="${key}"]`);
+
+  // 1. every duty and mode: shown for design and rating, the same rows, sentence and charts as the sources
+  {
+    const { ctx, page } = await open();
+    for (const duty of ['evaporator', 'condenser', 'liquid']) {
+      await seg(page, `duty-${duty}`);
+      for (const mode of ['design', 'rating', 'performance']) {
+        await seg(page, `mode-${mode}`);
+        const res = await angles(page, `${duty}/${mode}`);
+        check(`${duty}/${mode}: shown for design and rating only`, res.applies === (mode !== 'performance'));
+        if (res.applies) {
+          check(`${duty}/${mode}: the nine angles from L to H`, rowKeys(res) === sweep, rowKeys(res));
+          check(`${duty}/${mode}: the present angle H 65° is marked`, res.shown.rows.find((r) => r.current)?.key === '65');
+          note(`${duty}/${mode}: ${res.shown.note}`);
+        }
+        await compare(page, `${duty}/${mode} with the angle card`);
+      }
+      await seg(page, 'mode-design');
+    }
+    await shot(page.locator('#angle-card'), 'P-angle-liquid.png');
+
+    // the other presets and a typed angle
+    for (const [b, key] of [['M', '47.5'], ['L', '30']]) {
+      await seg(page, `beta-${b}`);
+      const res = await angles(page, `liquid beta ${b}`);
+      check(`beta ${b}: still nine rows, ${key}° marked`, rowKeys(res) === sweep && res.shown.rows.find((r) => r.current)?.key === key, rowKeys(res));
+    }
+    await seg(page, 'beta-custom');
+    await fill(page, '#f-beta', 52.5);
+    let res = await angles(page, 'liquid beta 52.5');
+    check('a typed angle is one more row, in its place', rowKeys(res) === '30 35 40 45 47.5 50 52.5 55 60 65' && res.shown.rows.find((r) => r.current)?.key === '52.5', rowKeys(res));
+    await fill(page, '#f-beta', 12);
+    res = await angles(page, 'liquid beta 12');
+    check('an angle below the sweep comes first', res.shown.rows[0]?.key === '12' && res.shown.rows.length === 10, rowKeys(res));
+    await fill(page, '#f-beta', 75);
+    res = await angles(page, 'liquid beta 75');
+    check('an angle above the sweep comes last', res.shown.rows.at(-1)?.key === '75' && res.shown.rows.length === 10, rowKeys(res));
+    const notesOf = () => page.evaluate(() => document.querySelector('#notes-card').hidden ? '' : document.querySelector('#notes-card').textContent);
+    check('liquid at 75°: no note on the two-phase equations', !/기준각 70°/.test(await notesOf()));
+    await seg(page, 'duty-evaporator');
+    await angles(page, 'evaporator beta 75');
+    check('evaporator at 75°: the note says the two-phase equations are extrapolated', /쉐브론 각 75°는 .*기준각 70°보다 큽니다/.test(await notesOf()), await notesOf());
+    await compare(page, 'evaporator beta 75');
+    // an angle the form refuses: the card of the result before stays, greyed, and is not compared
+    await fill(page, '#f-beta', 85);
+    res = await angles(page, 'beta 85');
+    check('an angle outside 10~80° is refused in words', res.applies === null && /쉐브론/.test((await banner(page)) ?? ''), await banner(page));
+    await fill(page, '#f-beta', 65);
+    res = await angles(page, 'beta 65 typed');
+    check('65 typed by hand is the H row, not an extra one', rowKeys(res) === sweep && res.shown.rows.find((r) => r.current)?.name === 'H 65° 현재', rowKeys(res));
+    await ctx.close();
+  }
+
+  // 2. a row is a button: click, Enter and Space apply its angle
+  {
+    const { ctx, page } = await open();
+    await seg(page, 'duty-liquid');
+    let res = await angles(page, 'liquid design');
+    const want = Object.fromEntries(res.shown.rows.map((r) => [r.key, r.cells[0]]));
+    // click a preset row
+    await row(page, '30').click();
+    check('click on L 30°: a message says so', (await toastText(page)) === '쉐브론 각 L 30°를 적용했습니다.', await toastText(page));
+    res = await angles(page, 'after picking L 30°');
+    check('click on L 30°: the L button of the form is on, no typed angle shown', (await page.locator('#beta-L').isChecked()) && (await page.locator('#beta-custom-row').isHidden()));
+    check('click on L 30°: the result is the plate count the row promised', (await heroN(page)) === want['30'], `${await heroN(page)} / ${want['30']}`);
+    check('click on L 30°: that row is now the present one', res.shown.rows.find((r) => r.current)?.key === '30');
+    await compare(page, 'after picking L 30°');
+    // click a row that is no preset
+    await row(page, '45').click();
+    res = await angles(page, 'after picking 45°');
+    check('click on 45°: "직접" is on and the field holds 45', (await page.locator('#beta-custom').isChecked()) && (await page.locator('#f-beta').inputValue()) === '45' && (await page.locator('#beta-custom-row').isVisible()), await page.locator('#f-beta').inputValue());
+    check('click on 45°: the result is the plate count the row promised', (await heroN(page)) === want['45'], `${await heroN(page)} / ${want['45']}`);
+    check('click on 45°: nine rows, 45° marked', rowKeys(res) === sweep && res.shown.rows.find((r) => r.current)?.key === '45', rowKeys(res));
+    check('click on 45°: the message names the angle', (await toastText(page)) === '쉐브론 각 45°를 적용했습니다.', await toastText(page));
+    await compare(page, 'after picking 45°');
+    // keyboard: Enter on a focused row; the focus is on that row again once the table is rebuilt
+    await row(page, '60').focus();
+    await page.keyboard.press('Enter');
+    await angles(page, 'after Enter on 60°');
+    check('Enter on 60°: applied', (await page.locator('#f-beta').inputValue()) === '60' && (await heroN(page)) === want['60'], await page.locator('#f-beta').inputValue());
+    check('Enter on 60°: the focus is back on the 60° row', (await page.evaluate(() => document.activeElement?.dataset?.key ?? document.activeElement?.tagName)) === '60', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    // Space on the next row down (Tab moves there), without scrolling the page
+    await page.keyboard.press('Tab');
+    const before = await page.evaluate(() => window.scrollY);
+    check('Tab moves to the next row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === '65');
+    await page.keyboard.press(' ');
+    await angles(page, 'after Space on H 65°');
+    check('Space on H 65°: applied as the H preset', (await page.locator('#beta-H').isChecked()) && (await page.locator('#beta-custom-row').isHidden()) && (await heroN(page)) === want['65']);
+    check('Space on a row does not scroll the page', Math.abs((await page.evaluate(() => window.scrollY)) - before) < 2, `${before} -> ${await page.evaluate(() => window.scrollY)}`);
+    check('Space on H 65°: the focus is back on that row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === '65');
+    // the plate table next to it keeps working, and its focus is its own
+    await page.locator('#compare-table tbody tr[data-key="G4-700"]').focus();
+    await page.keyboard.press('Enter');
+    await angles(page, 'after picking a plate');
+    check('Enter on a plate row applies the plate', (await page.locator('#f-plate-id').inputValue()) === 'G4-700');
+    check('the focus is back on the plate row, not on an angle row', (await page.evaluate(() => document.activeElement?.dataset?.key)) === 'G4-700', await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    await compare(page, 'after picking a plate by keyboard');
+    // typing elsewhere afterwards is not disturbed by the table being rebuilt
+    await page.locator('#f-cases-liquid-hot-Tin').focus();
+    await page.keyboard.press('End');
+    await page.keyboard.type('.5');
+    await settled(page);
+    check('the focus stays in the field being typed in', (await page.evaluate(() => document.activeElement?.id)) === 'f-cases-liquid-hot-Tin', await page.evaluate(() => document.activeElement?.id));
+    await compare(page, 'after typing in a field');
+    await ctx.close();
+  }
+
+  // 3. rating: picking an angle keeps the plate count
+  {
+    const { ctx, page } = await open();
+    await seg(page, 'mode-rating');
+    let res = await angles(page, 'evaporator rating');
+    const n = await page.locator('#f-N').inputValue();
+    const marginOf = Object.fromEntries(res.shown.rows.map((r) => [r.key, r.cells[0]]));
+    await row(page, '47.5').click();
+    await angles(page, 'rating after picking M');
+    check('rating: the M preset is on and the plate count is unchanged', (await page.locator('#beta-M').isChecked()) && (await page.locator('#f-N').inputValue()) === n, await page.locator('#f-N').inputValue());
+    const tile = await page.evaluate(() => [...document.querySelectorAll('#tiles .tile')].map((t) => t.textContent.replace(/\s+/g, ' ')).find((t) => /여유율/.test(t)));
+    check('rating: the margin on screen is the one the row showed', (tile ?? '').replace(/−/g, '-').includes(marginOf['47.5'].replace(/[+−]/g, (m) => (m === '+' ? '' : '-'))), `${tile} / ${marginOf['47.5']}`);
+    await compare(page, 'rating after picking M');
+    await shot(page.locator('#angle-card'), 'P-angle-rating.png');
+    await ctx.close();
+  }
+
+  // 4. the charts of the card: readable by keyboard, nothing broken inside
+  {
+    const { ctx, page } = await open();
+    await seg(page, 'duty-liquid');
+    await angles(page, 'liquid design');
+    for (const [host, pattern] of [['#angle-main', /매/], ['#angle-dp', /kPa/]]) {
+      await page.locator(`${host} svg`).focus();
+      await page.keyboard.press('Home');
+      const tip = await page.evaluate((h) => {
+        const t = document.querySelector(`${h} .tooltip`);
+        return t && !t.hidden ? t.innerText.replace(/\n/g, ' / ') : null;
+      }, host);
+      check(`${host}: the first point read by keyboard is L 30°`, !!tip && /L 30°/.test(tip) && pattern.test(tip), tip);
+      await page.keyboard.press('End');
+      const last = await page.evaluate((h) => document.querySelector(`${h} .tooltip`)?.innerText.replace(/\n/g, ' / '), host);
+      check(`${host}: the last point is H 65°`, /H 65°/.test(last ?? ''), last);
+    }
+    const ticks = await page.evaluate(() => [...document.querySelectorAll('#angle-main svg text')].map((t) => t.textContent).filter((t) => /^[\d.,]+$/.test(t)));
+    check('the plate-count axis shows whole numbers only', ticks.length >= 4 && ticks.every((t) => /^[\d,]+$/.test(t)), ticks.join(' '));
+    const broken = await page.evaluate(() => {
+      const bad = [];
+      for (const e of document.querySelectorAll('#angle-card svg, #angle-card svg *')) for (const a of e.attributes) if (/NaN|Infinity|undefined/.test(a.value)) bad.push(`<${e.tagName} ${a.name}="${a.value.slice(0, 40)}">`);
+      return bad.slice(0, 4);
+    });
+    check('no chart coordinate is NaN', broken.length === 0, broken.join(' '));
+    // a limit nothing can meet: the charts say so in words, the table says why for every angle
+    await fill(page, '#f-cases-liquid-hot-dpMax', 0.02);
+    const res = await angles(page, 'a limit no angle can meet');
+    check('no angle meets it: the finding says so', /만족하는 것이 없습니다/.test(res.shown.note ?? ''), res.shown.note);
+    check('no angle meets it: both charts show a sentence', res.shown.charts.every((c) => !c.drawn && (c.message ?? '').length > 5), JSON.stringify(res.shown.charts));
+    check('no angle meets it: every row says why', res.shown.rows.every((r) => r.dim && /초과|부족|불가|밖|안 됨/.test(r.cells.at(-1))), res.shown.rows.map((r) => r.cells.at(-1)).join(' '));
+    await compare(page, 'a limit no angle can meet');
+    await ctx.close();
+  }
+
+  // 5. the saved sheet: the whole comparison, nothing that pretends to be a button
+  {
+    const { ctx, page } = await open();
+    await seg(page, 'duty-condenser');
+    const res = await angles(page, 'condenser design');
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#btn-save')]);
+    const saved = readFileSync(await dl.path(), 'utf8');
+    const sheet = await ctx.newPage();
+    await sheet.setContent(saved);
+    const got = await sheet.evaluate(() => {
+      const text = (e) => (e ? e.textContent.trim().replace(/\s+/g, ' ') : null);
+      const card = document.querySelector('#angle-card');
+      return {
+        hidden: card.hidden,
+        note: text(card.querySelector('#angle-note')),
+        rows: [...card.querySelectorAll('#angle-table tbody tr')].map((tr) => [...tr.children].map(text).join('|')),
+        charts: card.querySelectorAll('svg').length,
+        buttons: card.querySelectorAll('[role="button"], [tabindex], [aria-label*="적용"], [data-key]').length,
+        hintLeft: /행을 누르면/.test(document.body.textContent),
+        busy: /계산 중/.test(document.body.textContent),
+        hint: text(card.querySelector('#angle-hint')),
+      };
+    });
+    check('saved sheet: the angle card is there with its finding', !got.hidden && got.note === res.shown.note, got.note);
+    check('saved sheet: the same rows as on screen', JSON.stringify(got.rows) === JSON.stringify(res.shown.rows.map((r) => [r.name, ...r.cells].join('|'))), got.rows.join('\n'));
+    check('saved sheet: both charts', got.charts === 2, String(got.charts));
+    check('saved sheet: rows are plain rows, and no line asks to press them', got.buttons === 0 && !got.hintLeft, `${got.buttons} / ${got.hintLeft}`);
+    check('saved sheet: nothing is still being calculated', !got.busy);
+    check('saved sheet: the condenser note on the condensation equation is kept', /Longo/.test(got.hint ?? ''), got.hint);
+    await sheet.close();
+    await ctx.close();
+  }
+
+  // 6. narrow and dark: the card stays inside the window
+  for (const [label, opts] of [
+    ['360 px', { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
+    ['320 px', { viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }],
+    ['768 px dark', { viewport: { width: 768, height: 1024 }, colorScheme: 'dark' }],
+    ['1920 px', { viewport: { width: 1920, height: 1080 } }],
+  ]) {
+    const { ctx, page } = await open(opts);
+    for (const mode of ['design', 'rating']) {
+      await seg(page, `mode-${mode}`);
+      await angles(page, `${label} ${mode}`);
+      const out = await stickingOut(page);
+      check(`${label} ${mode}: nothing leaves its card or the window`, out.length === 0, out.join('\n'));
+      const box = await page.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        return { card: r('#angle-card'), a: r('#angle-main'), b: r('#angle-dp'), vw: document.documentElement.clientWidth };
+      });
+      check(`${label} ${mode}: both charts have room`, box.a.width >= 240 && box.b.width >= 240 && box.a.height >= 150 && box.b.height >= 150 && box.card.right <= box.vw + 1, JSON.stringify([box.a.width, box.a.height, box.b.width, box.b.height]));
+      // texts inside a chart must not run into each other
+      const clash = await page.evaluate(() => {
+        const hits = [];
+        for (const host of ['#angle-main', '#angle-dp']) {
+          const texts = [...document.querySelectorAll(`${host} svg text`)].filter((t) => t.textContent.trim() && !t.classList.contains('c-halo-back'));
+          const boxes = texts.map((t) => ({ t: t.textContent, r: t.getBoundingClientRect() })).filter((b) => b.r.width > 0);
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              const a = boxes[i].r;
+              const b = boxes[j].r;
+              const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (w > 2 && h > 2 && boxes[i].t !== boxes[j].t) hits.push(`${host}: "${boxes[i].t}" over "${boxes[j].t}"`);
+            }
+          }
+        }
+        return hits.slice(0, 4);
+      });
+      check(`${label} ${mode}: no chart label lies over another`, clash.length === 0, clash.join('\n'));
+    }
+    if (label === '360 px') await shot(page.locator('#angle-card'), 'P-angle-360.png');
+    if (label === '768 px dark') await shot(page.locator('#angle-card'), 'P-angle-dark.png');
+    await ctx.close();
+  }
+  note('용도 3 × 모드 3, 각 프리셋·직접 입력(12°, 52.5°, 75°, 85°), 행 클릭·Enter·Space, 검토 모드, 그래프 키보드 읽기, 저장한 계산서, 화면 폭 4가지');
+}
+
 if (section) section.t1 ??= Date.now();
+const browserName = `${launchOptions().channel ?? 'chromium'} ${browser.version()}`;
 await browser.close();
 rmSync(work, { recursive: true, force: true });
 
@@ -965,4 +1220,5 @@ if (problems.length) {
   for (const p of problems.slice(0, 30)) console.log('  ' + p.split('\n').join('\n    '));
 }
 console.log(`\n${tally.checks} checks, ${tally.failed} failed, ${problems.length} page errors or warnings`);
+annotate(`Browser check in ${browserName}`, `${tally.checks} checks, ${tally.failed} failed, ${problems.length} page errors or warnings; sections ${tally.sections.map((s) => `${s.id} ${s.checks - s.failed}/${s.checks}`).join(', ')}`, [...tally.failures, ...problems]);
 process.exit(tally.failed || problems.length ? 1 : 0);

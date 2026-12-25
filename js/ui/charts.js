@@ -30,6 +30,16 @@ export function niceTicks(min, max, target = 5) {
   return ticks;
 }
 
+/** The ticks of an axis that counts things: the whole numbers among them. */
+export function wholeTicks(ticks) {
+  const out = [];
+  for (const t of ticks) {
+    const n = Math.round(t);
+    if (Math.abs(t - n) < 1e-6 && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 // rough text width for layout decisions (Hangul is about as wide as the font size)
 function textWidth(s, size = 11) {
   let w = 0;
@@ -81,11 +91,12 @@ export function valueAxis(values, { include = [], floor, refs = [] } = {}) {
  *   label     accessible name of the chart
  *   height    plot height in px including the axis band
  *   xs        x positions the crosshair snaps to
- *   x, y      { label, labelShort?, format(v), include?: number[], floor?, ticks? }
+ *   x, y      { label, labelShort?, format(v), include?: number[], floor?, ticks? (x only), whole? (y only: ticks at whole numbers) }
  *   series    [{ name, color, points: Array<[x, y] | null>, dotAt?: index }]
  *   legend    [{ name, detail, color, dashed? }]
  *   legendHost  element that receives the legend instead of the chart's own top row
  *   hRefs     [{ y, label }]                    dashed reference lines (see valueAxis for one far from the values)
+ *   refSide   'left' | 'right' (default)        the end at which the reference lines are named: the one away from the marks
  *   bands     [{ x0, x1, label }]               named ranges along x
  *   pinch     { x, y0, y1, label }              marked gap between two series
  *   marks     [{ x, y, label, color }]          highlighted points
@@ -156,7 +167,7 @@ export function lineChart(host, spec) {
   );
   const yLo = axis.lo;
   const yHi = axis.hi;
-  const yTicks = niceTicks(yLo, yHi, 5);
+  const yTicks = spec.y.whole ? wholeTicks(niceTicks(yLo, yHi, 5)) : niceTicks(yLo, yHi, 5);
   const xTicks = spec.x.ticks ?? niceTicks(x0, x1, 6);
 
   let active = null; // index into spec.xs
@@ -223,15 +234,16 @@ export function lineChart(host, spec) {
     // One that lies beyond the axis is named at that edge, with an arrow pointing to where it is.
     let nAbove = 0;
     let nBelow = 0;
+    const named = spec.refSide === 'left' ? { x: m.l + 2, 'text-anchor': 'start' } : { x: m.l + pw - 2, 'text-anchor': 'end' };
     for (const r of axis.refs) {
       if (r.place === 'line') {
         const y = Y(r.y);
         root.append(svg('line', { class: 'c-ref', x1: m.l, x2: m.l + pw, y1: y, y2: y }));
-        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: y - 5, 'text-anchor': 'end' }, r.label));
+        root.append(svg('text', { class: 'c-text c-halo', ...named, y: y - 5 }, r.label));
       } else if (r.place === 'above') {
-        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: m.t + 11 + 14 * nAbove++, 'text-anchor': 'end' }, `${r.label} ↑`));
+        root.append(svg('text', { class: 'c-text c-halo', ...named, y: m.t + 11 + 14 * nAbove++ }, `${r.label} ↑`));
       } else {
-        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: m.t + ph - 6 - 14 * nBelow++, 'text-anchor': 'end' }, `${r.label} ↓`));
+        root.append(svg('text', { class: 'c-text c-halo', ...named, y: m.t + ph - 6 - 14 * nBelow++ }, `${r.label} ↓`));
       }
     }
 

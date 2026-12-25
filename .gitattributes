@@ -1,0 +1,4 @@
+# Every file is checked out byte for byte on every system (no conversion of line ends): the build
+# is reproducible, and tests compare dist/ with a rebuild, so the sources must be the same bytes
+# on Windows as elsewhere.
+* -text

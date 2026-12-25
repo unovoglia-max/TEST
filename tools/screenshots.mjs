@@ -100,6 +100,14 @@ try {
   await settled(page);
   await shot(page, '07-liquid-dark.png');
   await ctx.close();
+
+  // 7 — chevron-angle comparison: water to water under a pressure-drop limit, where an angle between L and H needs the fewest plates
+  ({ ctx, page } = await open({ viewport: { width: 1440, height: 1100 }, deviceScaleFactor: 2 }));
+  await seg(page, 'duty-liquid');
+  await settled(page);
+  await page.locator('#angle-card').scrollIntoViewIfNeeded();
+  await shot(page.locator('#angle-card'), '08-chevron-angle.png');
+  await ctx.close();
 } finally {
   await browser.close();
   rmSync(work, { recursive: true, force: true });

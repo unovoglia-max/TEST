@@ -6,9 +6,9 @@ import { refIndex, secondary, plates, loadAllRefrigerants, rel } from './helpers
 import { plateFromRecord } from '../js/core/geometry.js';
 import { defaultState, restoreState, getPath, setPath, plateStateFromRecord } from '../js/ui/state.js';
 import { buildCase, liquidFrom } from '../js/ui/case.js';
-import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, SpecError } from '../js/core/design.js';
-import { describe, textReport, tqSpec } from '../js/ui/results.js';
-import { niceTicks } from '../js/ui/charts.js';
+import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles, fewestPlates, SpecError } from '../js/core/design.js';
+import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs } from '../js/ui/results.js';
+import { niceTicks, wholeTicks, valueAxis } from '../js/ui/charts.js';
 import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed, convertKept, CAPACITY_UNITS } from '../js/ui/units.js';
 
 loadAllRefrigerants();
@@ -187,6 +187,122 @@ test('the plate-count scan and the plate comparison run from a form case', async
   assert.ok(rows.filter((r) => r.found).every((r) => r.area >= best.area - 1e-9));
   const current = rows.find((r) => r.plate.id === c.plate.id);
   assert.equal(current.N, out.N);
+});
+
+test('the chevron-angle comparison of the worked examples: rows, finding and charts', async () => {
+  const BAD = /NaN|undefined|Infinity|∞|\[object|null/;
+  const expected = {
+    'evaporator/design': '현재 각 H 65°에서 판 수가 가장 적습니다(36매).',
+    'condenser/design': '현재 각 H 65°에서 판 수가 가장 적습니다(74매).',
+    'liquid/design': '판 수가 가장 적은 각은 45°~50°(10매)입니다. 현재 각 H 65°(14매)보다 4매 적습니다.',
+    'evaporator/rating': '40매로 요구 조건을 만족하는 각은 60°, H 65°입니다.',
+    'condenser/rating': '40매로는 비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.',
+    'liquid/rating': '40매로 비교한 모든 각이 요구 조건을 만족합니다.',
+  };
+  for (const duty of ['evaporator', 'condenser', 'liquid']) {
+    for (const mode of ['design', 'rating']) {
+      const tag = `${duty}/${mode}`;
+      const { c, out } = await run(fresh((s) => Object.assign(s, { duty, mode })));
+      const rows = sweepAngles(c.beta).map((b) => angleRow(c, b, out.prob));
+      assert.equal(rows.length, 9, tag);
+      const own = rows.find((r) => r.beta === c.beta);
+      assert.equal(own.N, out.N, tag);
+      assert.equal(own.margin, out.result.margin, tag);
+      assert.equal(angleFinding(c, rows), expected[tag], tag);
+
+      const spec = angleSpecs(c, rows);
+      assert.deepEqual(Object.keys(spec), ['main', 'dp']);
+      for (const [name, sp] of Object.entries(spec)) {
+        assert.deepEqual(sp.xs, rows.map((r) => r.beta), `${tag} ${name}`);
+        assert.ok(sp.series.every((sr) => sr.points.length === rows.length));
+        const ys = sp.series.flatMap((sr) => sr.points.filter(Boolean).map((p) => p[1]));
+        assert.ok(ys.every(Number.isFinite));
+        const axis = valueAxis(ys, { include: sp.y.include, floor: sp.y.floor, refs: sp.hRefs });
+        assert.ok(axis.hi > axis.lo && (!ys.length || (axis.lo <= Math.min(...ys) && axis.hi >= Math.max(...ys))), `${tag} ${name}: axis`);
+        for (let i = 0; i < rows.length; i++) {
+          const tip = sp.tooltip(i);
+          assert.ok(tip.title.includes(angleName(rows[i].beta)));
+          assert.ok(!BAD.test(JSON.stringify(tip)), `${tag} ${name}: tooltip ${i}`);
+        }
+        assert.ok(!BAD.test(JSON.stringify(sp.hRefs ?? [])));
+        // the example angle is H 65°, at the right end: the reference lines are named at the left
+        assert.equal(sp.refSide ?? 'left', 'left', `${tag} ${name}`);
+      }
+      // a design plots the angles that have a solution, a rating every angle that could be calculated
+      const plotted = rows.filter((r) => (mode === 'design' ? r.found : r.feasible)).length;
+      assert.equal(spec.main.series[0].points.filter(Boolean).length, plotted, tag);
+      assert.equal(spec.dp.series[0].points.filter(Boolean).length, plotted, tag);
+      if (mode === 'design') {
+        assert.equal(spec.main.y.whole, true, 'plate counts are whole numbers');
+        assert.deepEqual(spec.main.series[0].points.filter(Boolean).map((p) => p[1]), rows.filter((r) => r.found).map((r) => r.N));
+        assert.equal(spec.main.marks[0].label, `현재 ${out.N}매`);
+      } else {
+        assert.equal(spec.main.hRefs[0].y, c.margin * 100);
+        assert.equal(spec.main.marks.length, own.feasible ? 1 : 0);
+      }
+      assert.equal(spec.dp.marks.length, (mode === 'design' ? own.found : own.feasible) ? 2 : 0);
+    }
+  }
+});
+
+test('the finding of an angle comparison names the angles in words', () => {
+  assert.deepEqual([65, 47.5, 30, 40, 52.25].map(angleName), ['H 65°', 'M 47.5°', 'L 30°', '40°', '52.25°']);
+  const row = (beta, N, found = true) => ({ beta, N, found, feasible: true, margin: 0.2, area: 1, dpHot: 1e3, dpCold: 1e3, U: 1000, limiting: found ? null : 'thermal' });
+  const design = (beta) => ({ mode: 'design', beta, N: 40, margin: 0.1, dpMax: {} });
+  const rating = (beta) => ({ mode: 'rating', beta, N: 24, margin: 0.1, dpMax: {} });
+  const angles = [30, 35, 40, 45, 47.5, 50, 55, 60, 65];
+  const rows = (Ns, miss = []) => angles.map((b, i) => row(b, Ns[i], !miss.includes(b)));
+
+  // design
+  assert.equal(angleFinding(design(65), rows([20, 18, 16, 14, 14, 12, 12, 10, 10])), '판 수가 가장 적은 각은 현재 각 H 65°를 포함한 60°, H 65°입니다(10매).');
+  assert.equal(angleFinding(design(65), rows([20, 18, 16, 14, 14, 12, 12, 12, 10])), '현재 각 H 65°에서 판 수가 가장 적습니다(10매).');
+  assert.equal(angleFinding(design(30), rows([10, 10, 10, 12, 12, 12, 14, 14, 16])), '판 수가 가장 적은 각은 현재 각 L 30°를 포함한 L 30°~40°입니다(10매).');
+  assert.equal(angleFinding(design(65), rows([12, 10, 10, 10, 12, 10, 12, 14, 16])), '판 수가 가장 적은 각은 35°~45°, 50°(10매)입니다. 현재 각 H 65°(16매)보다 6매 적습니다.');
+  assert.equal(angleFinding(design(65), rows(Array(9).fill(8))), '비교한 모든 각에서 판 수가 8매로 같습니다.');
+  assert.equal(angleFinding(design(65), rows([10, 10, 12, 12, 14, 14, 16, 16, 140], [65])), '현재 각 H 65°로는 요구 조건을 만족하지 못하지만 L 30°, 35°로는 10매로 만족합니다.');
+  assert.equal(angleFinding(design(65), rows(Array(9).fill(140), angles)), '비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.');
+  // an angle typed in is one more row
+  const custom = [...rows([20, 18, 16, 14, 14, 12, 12, 10, 10]), row(42, 14)].sort((a, b) => a.beta - b.beta);
+  assert.equal(angleFinding(design(42), custom), '판 수가 가장 적은 각은 60°, H 65°(10매)입니다. 현재 각 42°(14매)보다 4매 적습니다.');
+
+  // rating: one plate count, so the angles either meet the case or not
+  const all = rows(Array(9).fill(24));
+  assert.equal(angleFinding(rating(65), all), '24매로 비교한 모든 각이 요구 조건을 만족합니다.');
+  assert.equal(angleFinding(rating(65), rows(Array(9).fill(24), [30, 35, 40])), '24매로 요구 조건을 만족하는 각은 45°~H 65°입니다.');
+  assert.equal(angleFinding(rating(30), rows(Array(9).fill(24), [30, 35, 40])), '24매로 요구 조건을 만족하는 각은 45°~H 65°입니다. 현재 각 L 30°는 만족하지 못합니다.');
+  assert.equal(angleFinding(rating(65), rows(Array(9).fill(24), [30, 35, 65])), '24매로 요구 조건을 만족하는 각은 40°~60°입니다. 현재 각 H 65°는 만족하지 못합니다.');
+  assert.equal(angleFinding(rating(65), rows(Array(9).fill(24), angles)), '24매로는 비교한 각 가운데 요구 조건을 만족하는 것이 없습니다.');
+  assert.deepEqual(fewestPlates(all), all, 'in a rating every angle that meets the case has the same plate count');
+
+  // the reference lines of the charts are named away from the marked angle
+  assert.equal(angleSpecs(rating(30), all).main.refSide, 'right');
+  assert.equal(angleSpecs(rating(47.5), all).dp.refSide, 'right');
+  assert.equal(angleSpecs(rating(50), all).dp.refSide, 'left');
+  // a row that could not be calculated is a gap in the charts and says why in its tooltip
+  const gap = [...all];
+  gap[0] = { beta: 30, found: false, N: 24, limiting: 'pinch', feasible: false, margin: null, area: null, dpHot: null, dpCold: null, U: null, message: 'x' };
+  const spec = angleSpecs(rating(65), gap);
+  assert.equal(spec.main.series[0].points[0], null);
+  assert.deepEqual(spec.dp.tooltip(0), { title: 'L 30°', rows: [{ value: '계산 불가', name: '온도 조건 불가' }] });
+  // nothing to plot: the charts say so instead
+  const none = angleSpecs(design(65), rows(Array(9).fill(140), angles));
+  assert.ok(none.main.series[0].points.every((p) => p === null) && none.main.empty.length > 5 && none.dp.empty === none.main.empty);
+});
+
+test('an axis that counts plates has ticks at whole numbers only', () => {
+  assert.deepEqual(wholeTicks(niceTicks(25.92, 27.08, 5)), [26, 27]);
+  assert.deepEqual(wholeTicks(niceTicks(9.36, 18.64, 5)), [10, 12, 14, 16, 18]);
+  assert.deepEqual(wholeTicks(niceTicks(34.84, 37.16, 5)), [35, 36, 37]);
+  assert.deepEqual(wholeTicks([1, 1.0000000001, 1.5, 2, 2]), [1, 2]);
+  assert.deepEqual(wholeTicks([]), []);
+  // any spread of plate counts leaves at least the counts themselves on the axis
+  for (let lo = 3; lo <= 40; lo += 7) {
+    for (const span of [0, 1, 2, 3, 5, 9, 30, 137]) {
+      const [a, b] = span === 0 ? [lo - 1.16, lo + 1.16] : [lo - span * 0.08, lo + span * 1.08];
+      const t = wholeTicks(niceTicks(a, b, 5));
+      assert.ok(t.length >= 2 && t.every((v) => Number.isInteger(v) && v >= a && v <= b), `${lo} + ${span}: ${t}`);
+    }
+  }
 });
 
 test('saved state is restored key by key and bad values fall back to defaults', () => {
