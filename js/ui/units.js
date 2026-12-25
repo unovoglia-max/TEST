@@ -37,6 +37,17 @@ export function roundSig(v, n = 4) {
   return Math.round(v * p) / p;
 }
 
+/**
+ * A form value taken to another unit. The form shows six significant digits; `kept` ({ shown, exact })
+ * remembers the unrounded value behind the number on screen, so that going through the units and
+ * back returns the starting number instead of drifting by a rounding step each time.
+ * convert: value in the old unit -> value in the new unit.
+ */
+export function convertKept(kept, shown, convert) {
+  const exact = convert(kept && kept.shown === shown ? kept.exact : shown);
+  return { shown: roundSig(exact, 6), exact };
+}
+
 const MINUS = '−';
 
 /** Fixed decimals with a typographic minus and thousands separators. */

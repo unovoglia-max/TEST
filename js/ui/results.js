@@ -3,6 +3,8 @@
 
 import { fx, sig, signed, degC, CAPACITY_UNITS } from './units.js';
 import { lineChart, chartMessage } from './charts.js';
+import { VERSION, PROGRAM } from './version.js';
+import { candidateCounts } from '../core/design.js';
 
 const DUTY = { evaporator: '증발기', condenser: '응축기', liquid: '액–액' };
 const MODE = { design: '설계', rating: '검토', performance: '성능' };
@@ -19,6 +21,12 @@ function el(tag, cls, text) {
   if (cls) n.className = cls;
   if (text != null) n.textContent = text;
   return n;
+}
+
+/** An allowed pressure drop (given in Pa) in kPa: a whole number as it is, otherwise with the one or two decimals it has. */
+function kPaLimit(pa) {
+  const s = (pa / 1000).toFixed(2);
+  return fx(pa / 1000, s.endsWith('00') ? 0 : s.endsWith('0') ? 1 : 2);
 }
 
 function chevronLabel(beta) {
@@ -87,6 +95,10 @@ export function describe(c, out, notes) {
   } else if (c.mode === 'rating') {
     vm.hero = { label: '면적 여유율', value: signed(r.margin * 100, 1), unit: '%', sub: `${base} · 필요 ${fx(r.Areq, 2)} m² / 설치 ${fx(r.Aavail, 2)} m²` };
     vm.jump = `여유율 ${signed(r.margin * 100, 1)} %`;
+  } else if (notes.some((n) => n.code === 'range-limited')) {
+    // the search ran out of property data or pressure range: not the performance of the exchanger
+    vm.hero = { label: '계산 범위의 끝 (성능 아님)', value: sig(r.Q / 1000, 3), unit: 'kW', sub: `${base} · 이 열량 위로는 계산할 수 없어 성능을 구하지 못했습니다. 아래 검토 의견을 보세요.` };
+    vm.jump = '성능을 구하지 못했습니다';
   } else {
     vm.hero = { label: '교환 열량', value: sig(r.Q / 1000, 3), unit: 'kW', sub: `${base} · 고온측 출구 ${fx(degC(r.hot.Tout), 1)} °C · 저온측 출구 ${fx(degC(r.cold.Tout), 1)} °C` };
     vm.jump = `교환 열량 ${sig(r.Q / 1000, 3)} kW`;
@@ -105,9 +117,10 @@ export function describe(c, out, notes) {
       swatch: side,
       value: fx(s.dp.total / 1000, 1),
       unit: 'kPa',
-      sub: limit ? `허용 ${fx(limit / 1000, 0)} kPa의 ${fx((s.dp.total / limit) * 100, 0)} %` : `포트 ${fx(s.dp.port / 1000, 1)} kPa 포함`,
+      // a pressure gain (negative drop: static head of a condensing refrigerant) uses none of the allowance
+      sub: limit ? `허용 ${kPaLimit(limit)} kPa의 ${fx((Math.max(0, s.dp.total) / limit) * 100, 0)} %` : `포트 ${fx(s.dp.port / 1000, 1)} kPa 포함`,
     };
-    if (limit) t.meter = { f: Math.min(1, s.dp.total / limit), state: s.dp.total > limit ? 'critical' : 'ok' };
+    if (limit) t.meter = { f: Math.min(1, Math.max(0, s.dp.total / limit)), state: s.dp.total > limit ? 'critical' : 'ok' };
     return t;
   };
   vm.tiles = [
@@ -209,12 +222,15 @@ function basisOf(c, out) {
       ['채널 수 고온측 / 저온측', `${g.channels.hot} / ${g.channels.cold}`],
     );
   }
-  const lim = (v) => (v ? `${fx(v / 1000, 0)} kPa` : '제한 없음');
+  const lim = (v) => (v ? `${kPaLimit(v)} kPa` : '제한 없음');
   list.push(['유동 배열', FLOW[c.flow]]);
   if (c.mode !== 'performance') {
     list.push(['요구 여유율', `${fx(c.margin * 100, 0)} %`], ['허용 압력강하 고온측', lim(c.dpMax.hot)], ['허용 압력강하 저온측', lim(c.dpMax.cold)]);
   }
-  if (c.mode === 'design') list.push(['판 수 후보', `${p.Nmin}~${p.Nmax}매${c.evenOnly ? ', 짝수' : ''}`]);
+  if (c.mode === 'design') {
+    const Ns = candidateCounts(c);
+    list.push(['판 수 후보', `${Ns[0]}~${Ns[Ns.length - 1]}매${c.evenOnly ? ', 짝수' : ''}`]);
+  }
   list.push(
     ['오염계수 고온측 / 저온측', `${c.fouling.hot} / ${c.fouling.cold} m²K/W`],
     ['열전달 보정 고온측 / 저온측', `${c.mult.hHot} / ${c.mult.hCold}`],
@@ -451,9 +467,11 @@ const intTicks = (xs) => {
 };
 
 /** Two charts over the plate count: area margin, and the two pressure drops. */
-export function renderScan(root, c, out, points) {
-  const hostM = root.querySelector('#scan-margin');
-  const hostP = root.querySelector('#scan-dp');
+/**
+ * The two charts over the plate count: area margin and pressure drops. Pure data, like tqSpec();
+ * `legendHost` of the second chart is added by renderScan().
+ */
+export function scanSpecs(c, out, points) {
   const xs = points.map((p) => p.N);
   const cur = points.find((p) => p.N === out.N && p.feasible);
   const tooltip = (i) => {
@@ -473,40 +491,38 @@ export function renderScan(root, c, out, points) {
     head: ['판 수', '전열면적 m²', '여유율 %', '고온측 kPa', '저온측 kPa', 'U W/m²K', '판정'],
     rows: points.map((p) =>
       p.feasible
-        ? [String(p.N), fx(p.Aavail, 2), signed(p.margin * 100, 1), fx(p.dpHot / 1000, 1), fx(p.dpCold / 1000, 1), fx(p.U, 0), p.ok ? '충족' : '미충족']
+        ? [String(p.N), fx(p.Aavail, 2), signed(p.margin * 100, 1), fx(p.dpHot / 1000, 1), fx(p.dpCold / 1000, 1), fx(p.U, 0), p.ok ? '충족' : p.converged === false ? '수렴 안 됨' : '미충족']
         : [String(p.N), '–', '–', '–', '–', '–', '계산 불가'],
     ),
   };
   const x = { label: '판 수 (매)', format: (v) => String(v), ticks: intTicks(xs) };
-  lineChart(hostM, {
+  const empty = '이 범위에서는 계산 가능한 판 수가 없습니다.';
+  const margin = {
     label: '판 수에 따른 전열면적 여유율',
     height: 230,
     xs,
     x,
-    y: { format: (v) => fx(v, 0), include: [c.margin * 100] },
+    y: { format: (v) => fx(v, 0) },
     series: [{ name: '여유율', color: AUX, points: points.map((p) => (p.feasible ? [p.N, p.margin * 100] : null)) }],
     hRefs: [{ y: c.margin * 100, label: `요구 여유율 ${fx(c.margin * 100, 0)} %` }],
     marks: cur ? [{ x: cur.N, y: cur.margin * 100, label: `${cur.N}매`, color: AUX }] : [],
     tooltip,
     table,
-    empty: '이 범위에서는 계산 가능한 판 수가 없습니다.',
-  });
+    empty,
+  };
+  // allowed pressure drops as reference lines; lineChart() names one at the edge when it is far above the curves
   const refs = [];
-  const include = [0];
   for (const [side, name] of [['hot', '고온측'], ['cold', '저온측']]) {
     const lim = c.dpMax?.[side];
-    if (lim) {
-      refs.push({ y: lim / 1000, label: `${name} 허용 ${fx(lim / 1000, 0)} kPa` });
-      include.push(lim / 1000);
-    }
+    if (lim) refs.push({ y: lim / 1000, label: `${name} 허용 ${kPaLimit(lim)} kPa` });
   }
-  if (refs.length === 2 && refs[0].y === refs[1].y) refs.splice(0, 2, { y: refs[0].y, label: `허용 ${fx(refs[0].y, 0)} kPa` });
-  lineChart(hostP, {
+  if (refs.length === 2 && refs[0].y === refs[1].y) refs.splice(0, 2, { y: refs[0].y, label: `허용 ${kPaLimit(refs[0].y * 1000)} kPa` });
+  const dp = {
     label: '판 수에 따른 양측 압력강하',
     height: 230,
     xs,
     x,
-    y: { format: (v) => fx(v, 0), include, floor: 0 },
+    y: { format: (v) => fx(v, 0), include: [0], floor: 0 },
     series: [
       { name: '고온측', color: HOT, points: points.map((p) => (p.feasible ? [p.N, p.dpHot / 1000] : null)) },
       { name: '저온측', color: COLD, points: points.map((p) => (p.feasible ? [p.N, p.dpCold / 1000] : null)) },
@@ -515,7 +531,6 @@ export function renderScan(root, c, out, points) {
       { name: '고온측', color: HOT },
       { name: '저온측', color: COLD },
     ],
-    legendHost: root.querySelector('#scan-dp-legend'),
     hRefs: refs,
     marks: cur
       ? [
@@ -525,8 +540,15 @@ export function renderScan(root, c, out, points) {
       : [],
     tooltip,
     table,
-    empty: '이 범위에서는 계산 가능한 판 수가 없습니다.',
-  });
+    empty,
+  };
+  return { margin, dp };
+}
+
+export function renderScan(root, c, out, points) {
+  const spec = scanSpecs(c, out, points);
+  lineChart(root.querySelector('#scan-margin'), spec.margin);
+  lineChart(root.querySelector('#scan-dp'), { ...spec.dp, legendHost: root.querySelector('#scan-dp-legend') });
 }
 
 export function scanMessage(root, text) {
@@ -534,7 +556,7 @@ export function scanMessage(root, text) {
   chartMessage(root.querySelector('#scan-dp'), text);
 }
 
-const LIMIT = { thermal: '면적 부족', 'pressure-drop': '압력강하 초과', pinch: '온도 조건 불가', pressure: '압력 범위 밖', range: '물성 범위 밖', spec: '조건 불가' };
+const LIMIT = { thermal: '면적 부족', 'pressure-drop': '압력강하 초과', convergence: '수렴 안 됨', pinch: '온도 조건 불가', pressure: '압력 범위 밖', range: '물성 범위 밖', spec: '조건 불가' };
 
 /** Plate comparison table. rows may still be filling in; pending = plates not yet calculated. */
 export function renderCompare(root, rows, best, currentId, pending, onPick) {
@@ -588,7 +610,7 @@ export function renderCompare(root, rows, best, currentId, pending, onPick) {
 /** Tab-separated text of the results, for the clipboard. */
 export function textReport(vm) {
   const L = [];
-  L.push('BPHE 설계 계산서 (예비 설계)');
+  L.push(`${PROGRAM} v${VERSION} (예비 설계)`);
   for (const [k, v] of vm.title) L.push(`${k}\t${v}`);
   L.push('');
   L.push(`${vm.hero.label}\t${vm.hero.value}${vm.hero.unit ? ' ' + vm.hero.unit : ''}`);

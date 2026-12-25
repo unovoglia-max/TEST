@@ -159,7 +159,8 @@ export function makeSolution(sec, id, conc) {
   const cs = tab.conc;
   const cmax = cs[cs.length - 1];
   if (conc > cmax + 1e-9) {
-    throw new RangeError(`${tab.label}: 농도 ${(conc * 100).toFixed(0)} % 가 데이터 범위(최대 ${(cmax * 100).toFixed(0)} %)를 벗어났습니다.`);
+    // as typed (60.1, not a rounded 60 that would look inside the range)
+    throw new RangeError(`${tab.label}: 농도 ${Number((conc * 100).toFixed(2))} % 가 데이터 범위(최대 ${Number((cmax * 100).toFixed(2))} %)를 벗어났습니다.`);
   }
   const T = tab.T;
   const water = makeWater(sec);
@@ -221,20 +222,29 @@ export function makeSolution(sec, id, conc) {
   });
 }
 
+// largest |B| accepted for a user-defined liquid's viscosity curve ln(mu) = A + B/T, in K
+const CUSTOM_B_MAX = 30000;
+
 /**
  * User-defined liquid with constant density, specific heat and conductivity.
  * Viscosity: constant, or Andrade interpolation ln(mu) = A + B/T through two
  * points (T1, mu1), (T2, mu2).
  */
-export function makeCustomLiquid({ label = '사용자 정의 유체', rho, cp, k, mu1, T1, mu2, T2 }) {
+export function makeCustomLiquid({ label = '사용자 정의 액체', rho, cp, k, mu1, T1, mu2, T2 }) {
   for (const [name, v] of [['밀도', rho], ['비열', cp], ['열전도도', k], ['점도', mu1]]) {
-    if (!(v > 0)) throw new RangeError(`사용자 정의 유체: ${name} 값이 올바르지 않습니다.`);
+    if (!(v > 0 && Number.isFinite(v))) throw new RangeError(`사용자 정의 액체: ${name} 값이 올바르지 않습니다.`);
   }
   const T = [];
   for (let t = 173.15; t <= 673.151; t += 10) T.push(t);
   let muOf = () => mu1;
-  if (mu2 > 0 && T1 > 0 && T2 > 0 && Math.abs(T2 - T1) > 0.5 && mu2 !== mu1) {
+  const positive = (v) => v > 0 && Number.isFinite(v);
+  if (positive(mu2) && positive(T1) && positive(T2) && Math.abs(T2 - T1) > 0.5 && mu2 !== mu1) {
+    // ln μ = A + B/T. Water has B near 1 900 K and heavy oils up to about 9 000 K; far beyond that the
+    // two points are a typing mistake, and the table below would run into 0 or infinity.
     const B = Math.log(mu1 / mu2) / (1 / T1 - 1 / T2);
+    if (!(Math.abs(B) <= CUSTOM_B_MAX)) {
+      throw new RangeError('사용자 정의 액체: 두 점도 값의 온도에 따른 변화가 비현실적으로 큽니다. 두 점도와 그 온도를 확인하세요.');
+    }
     const A = Math.log(mu1) - B / T1;
     muOf = (t) => Math.exp(A + B / t);
   }

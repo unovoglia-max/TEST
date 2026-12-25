@@ -7,6 +7,20 @@ import { capacityToW, flowToKgs } from './units.js';
 
 const K = (c) => c + 273.15;
 const SIDE = { hot: '고온측', cold: '저온측' };
+// far beyond any brazed plate exchanger; larger numbers are typing mistakes and lose all precision
+const MDOT_MAX = 1e4; // kg/s
+const Q_MAX = 1e9; // W
+// an allowed pressure drop: empty or 0 means no limit; a limit outside these is a typing mistake
+const DP_LIMIT_MIN = 0.01; // kPa
+const DP_LIMIT_MAX = 1e4; // kPa
+// viscosity of a liquid the user describes, mPa·s (water at 20 °C is 1, a heavy oil 1e4)
+const MU = { min: 1e-4, max: 1e7 };
+
+function massFlow(value, unit, rho, name) {
+  const mdot = flowToKgs(num(value, name, { min: 1e-9 }), unit, rho);
+  if (!(mdot <= MDOT_MAX)) throw new SpecError(`${name}이 너무 큽니다 (${MDOT_MAX.toLocaleString('en-US')} kg/s 초과). 단위를 확인하세요.`);
+  return mdot;
+}
 
 function num(v, name, { min = -Infinity, max = Infinity, optional = false } = {}) {
   if (v === null || v === undefined || v === '' || Number.isNaN(v)) {
@@ -15,8 +29,15 @@ function num(v, name, { min = -Infinity, max = Infinity, optional = false } = {}
   }
   if (!Number.isFinite(v)) throw new SpecError(`${name} 값이 올바르지 않습니다.`);
   if (v < min || v > max) {
-    const range = Number.isFinite(min) && Number.isFinite(max) ? `${min} ~ ${max}` : Number.isFinite(min) ? `${min} 이상` : `${max} 이하`;
-    throw new SpecError(`${name}: ${range} 범위의 값을 입력하세요.`);
+    const range =
+      Number.isFinite(min) && Number.isFinite(max)
+        ? `${min} ~ ${max} 범위의 값`
+        : Number.isFinite(min)
+          ? min > 0 && min < 1e-3
+            ? '0보다 큰 값'
+            : `${min} 이상의 값`
+          : `${max} 이하의 값`;
+    throw new SpecError(`${name}: ${range}을 입력하세요.`);
   }
   return v;
 }
@@ -26,15 +47,19 @@ export function liquidFrom(block, secondary) {
   if (block.fluid === 'water') return makeWater(secondary);
   if (block.fluid === 'custom') {
     const c = block.custom;
+    // the second viscosity point is optional: empty or 0 means a viscosity that does not change with temperature
+    const mu2 = num(c.mu2, '사용자 정의 액체 점도 2', { optional: true, min: 0, max: MU.max });
+    if (mu2 > 0 && mu2 < MU.min) throw new SpecError(`사용자 정의 액체 점도 2: ${MU.min} ~ ${MU.max} 범위의 값을 입력하세요. 점도가 일정하면 비워 두세요.`);
+    const T2 = num(c.T2, '사용자 정의 액체 점도 2의 온도', { optional: true, min: -200, max: 1000 });
     return makeCustomLiquid({
       label: (c.label || '').trim() || '사용자 정의 액체',
-      rho: num(c.rho, '사용자 정의 액체 밀도', { min: 1 }),
-      cp: num(c.cp, '사용자 정의 액체 비열', { min: 0.01 }) * 1000,
-      k: num(c.k, '사용자 정의 액체 열전도도', { min: 0.001 }),
-      mu1: num(c.mu1, '사용자 정의 액체 점도', { min: 1e-4 }) * 1e-3,
-      T1: K(num(c.T1, '점도 기준 온도 1')),
-      mu2: c.mu2 > 0 ? c.mu2 * 1e-3 : undefined,
-      T2: c.T2 != null && Number.isFinite(c.T2) ? K(c.T2) : undefined,
+      rho: num(c.rho, '사용자 정의 액체 밀도', { min: 1, max: 30000 }),
+      cp: num(c.cp, '사용자 정의 액체 비열', { min: 0.01, max: 100 }) * 1000,
+      k: num(c.k, '사용자 정의 액체 열전도도', { min: 0.001, max: 1000 }),
+      mu1: num(c.mu1, '사용자 정의 액체 점도 1', MU) * 1e-3,
+      T1: K(num(c.T1, '사용자 정의 액체 점도 1의 온도', { min: -200, max: 1000 })),
+      mu2: mu2 > 0 ? mu2 * 1e-3 : undefined,
+      T2: T2 != null ? K(T2) : undefined,
     });
   }
   return makeSolution(secondary, block.fluid, num(block.conc, '농도', { min: 0, max: 100 }) / 100);
@@ -44,7 +69,7 @@ function liquidStream(block, side, mode, role, secondary) {
   const fluid = liquidFrom(block, secondary);
   const Tin = K(num(block.Tin, `${SIDE[side]} 입구 온도`, { min: -100, max: 300 }));
   const rhoIn = fluid.props(Tin).rho;
-  const flowOf = () => flowToKgs(num(block.flow, `${SIDE[side]} 유량`, { min: 1e-9 }), block.flowUnit, rhoIn);
+  const flowOf = () => massFlow(block.flow, block.flowUnit, rhoIn, `${SIDE[side]} 유량`);
   const ToutOf = () => K(num(block.Tout, `${SIDE[side]} 출구 온도`, { min: -100, max: 300 }));
   let Tout = null;
   let mdot = null;
@@ -55,6 +80,7 @@ function liquidStream(block, side, mode, role, secondary) {
   } else if (block.given === 'flow') mdot = flowOf();
   else Tout = ToutOf();
   if (fluid.Tfreeze != null && Tin < fluid.Tfreeze) throw new SpecError(`${SIDE[side]} 입구 온도가 ${fluid.label}의 어는점보다 낮습니다.`);
+  if (fluid.Tfreeze != null && Tout != null && Tout < fluid.Tfreeze) throw new SpecError(`${SIDE[side]} 출구 온도가 ${fluid.label}의 어는점보다 낮습니다.`);
   return { fluid, Tin, Tout, mdot };
 }
 
@@ -78,11 +104,16 @@ async function refrigerantStream(ref, duty, mode, role, base) {
     outlet = ref.outlet === 'x' ? { kind: 'x', value: num(ref.xOut, '출구 건도', { min: 0, max: 0.95 }) } : { kind: 'SC', value: num(ref.SC, '과냉도', { min: 0, max: 40 }) };
   }
   let mdot = null;
-  if (mode !== 'performance' && role === 'driver') mdot = flowToKgs(num(ref.mdot, '냉매 유량', { min: 1e-9 }), ref.mdotUnit, 1);
+  if (mode !== 'performance' && role === 'driver') mdot = massFlow(ref.mdot, ref.mdotUnit, 1, '냉매 유량');
   return { fluid, Tsat, inlet, outlet, mdot };
 }
 
-function plateFrom(p) {
+/**
+ * The dimensions of the plate of the form in SI units, without the plate-count range and the design
+ * pressure. Throws SpecError for a dimension outside its range. The plate summary and the sketch of
+ * the form use it, so that they show nothing derived from a dimension the calculation would refuse.
+ */
+export function plateDims(p) {
   const mm = (v, name, lim) => num(v, name, lim) / 1000;
   const Lp = mm(p.Lp, '포트 중심거리', { min: 30, max: 3000 });
   const Dport = mm(p.Dport, '포트 지름', { min: 3, max: 400 });
@@ -99,10 +130,23 @@ function plateFrom(p) {
     t: mm(p.t, '판 두께', { min: 0.1, max: 2 }),
     kPlate: num(p.k, '판 열전도도', { min: 1, max: 500 }),
     areaPerPlate: num(p.area, '판당 전열면적', { optional: true, min: 1e-4, max: 10 }),
+  };
+}
+
+/** The plate of the form in SI units. Throws SpecError for a dimension or a count outside its range. */
+export function plateFrom(p) {
+  return {
+    ...plateDims(p),
     Nmin: Math.round(num(p.Nmin, '최소 판 수', { min: 3, max: 1000 })),
     Nmax: Math.round(num(p.Nmax, '최대 판 수', { min: 3, max: 1000 })),
     pMax: num(p.pMax, '설계압력', { optional: true, min: 1, max: 200 }),
   };
+}
+
+function dutyW(value, unit) {
+  const Q = capacityToW(num(value, '열량', { min: 1e-9 }), unit);
+  if (!(Q <= Q_MAX)) throw new SpecError('열량이 너무 큽니다 (1,000,000 kW 초과). 단위를 확인하세요.');
+  return Q;
 }
 
 /** Roles of the two sides for the duty block d: which one fixes the heat duty. */
@@ -142,8 +186,10 @@ export async function buildCase(state, base) {
   const plate = plateFrom(state.plate);
   if (plate.Nmax < plate.Nmin) throw new SpecError('최대 판 수가 최소 판 수보다 작습니다.');
   const kPa = (v, name) => {
-    const x = num(v, name, { optional: true, min: 0 });
-    return x > 0 ? x * 1000 : null;
+    const x = num(v, name, { optional: true, min: 0, max: DP_LIMIT_MAX });
+    if (x == null || x === 0) return null;
+    if (x < DP_LIMIT_MIN) throw new SpecError(`${name}: ${DP_LIMIT_MIN} kPa 이상의 값을 입력하세요. 제한이 없으면 비워 두세요.`);
+    return x * 1000;
   };
   const a = state.adv;
   const c = {
@@ -153,7 +199,7 @@ export async function buildCase(state, base) {
     plate,
     beta: num(state.beta, '쉐브론 각', { min: 10, max: 80 }),
     N: mode === 'design' ? null : Math.round(num(state.N, '판 수', { min: 3, max: 1000 })),
-    Q: mode !== 'performance' && d.basis === 'Q' ? capacityToW(num(d.Q, '열량', { min: 1e-9 }), d.Qunit) : null,
+    Q: mode !== 'performance' && d.basis === 'Q' ? dutyW(d.Q, d.Qunit) : null,
     hot,
     cold,
     fouling: {

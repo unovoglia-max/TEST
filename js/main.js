@@ -1,13 +1,17 @@
 // BPHE 설계 계산서 — page controller: state, form events, calculation runs.
 
 import { loadBase } from './ui/data.js';
-import { defaultState, restoreState, getPath, setPath, loadStored, store, plateStateFromRecord, CHEVRON_PRESETS } from './ui/state.js';
+import { defaultState, restoreState, knownOptions, getPath, setPath, loadStored, store, plateStateFromRecord, CHEVRON_PRESETS } from './ui/state.js';
 import { renderDynamic, fillPlateOptions, fillValues, readControl, updateHints, setSaturationHint, idOf } from './ui/form.js';
-import { buildCase, liquidFrom } from './ui/case.js';
+import { buildCase, liquidFrom, plateDims } from './ui/case.js';
 import { describe, renderResults, renderSummary, renderScan, scanMessage, renderCompare, textReport } from './ui/results.js';
 import { renderSketch } from './ui/plateSketch.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow } from './core/design.js';
-import { CAPACITY_UNITS, FLOW_UNITS, flowToKgs, kgsToFlow, roundSig, fx } from './ui/units.js';
+import { CAPACITY_UNITS, FLOW_UNITS, flowToKgs, kgsToFlow, convertKept, fx } from './ui/units.js';
+import { VERSION } from './ui/version.js';
+
+// the page's own start-up check (index.html) looks for this
+window.__bpheStarted = true;
 
 const form = document.getElementById('inputs');
 const results = document.getElementById('results');
@@ -18,10 +22,15 @@ const toastEl = document.getElementById('toast');
 let base = null;
 let state = null;
 let last = null; // { vm, c, out } of the latest successful calculation
+let stale = false; // the inputs on screen were refused: the result shown belongs to earlier inputs
+let extra = null; // { steps } unfinished plate-count scan and plate comparison of the result shown
 let generation = 0;
 let timer = 0;
 
-const idle = () => new Promise((r) => setTimeout(r, 0));
+const idle = () =>
+  new Promise((r) => {
+    setTimeout(r, 0);
+  });
 
 // ── small UI helpers ─────────────────────────────────────────
 
@@ -45,8 +54,15 @@ function showBanner(title, message) {
 }
 
 function drawSketch() {
+  const host = document.getElementById('plate-sketch');
   const p = state.plate;
-  renderSketch(document.getElementById('plate-sketch'), { W: p.W, Lp: p.Lp, Dport: p.Dport, pitch: p.pitch }, state.beta, state.duty, state.flow);
+  try {
+    plateDims(p);
+  } catch {
+    host.replaceChildren(); // a dimension is missing or outside its range: nothing to draw to scale
+    return;
+  }
+  renderSketch(host, { W: p.W, Lp: p.Lp, Dport: p.Dport, pitch: p.pitch }, state.beta, state.duty, state.flow);
 }
 
 // ── calculation ──────────────────────────────────────────────
@@ -79,6 +95,7 @@ async function recompute() {
     const notes = assess(c, out);
     const vm = describe(c, out, notes);
     last = { vm, c, out };
+    stale = false;
     showBanner(null);
     results.classList.remove('stale');
     renderResults(results, c, out, vm);
@@ -91,8 +108,12 @@ async function recompute() {
     const title = known ? '입력을 확인하세요. ' : '계산 중 오류가 났습니다. ';
     showBanner(title, e.message);
     document.getElementById('jump-text').textContent = '입력을 확인하세요';
-    if (last) results.classList.add('stale');
-    else {
+    stale = true;
+    if (last) {
+      results.classList.add('stale');
+      // the earlier result stays on screen, greyed: let its interrupted scan and comparison finish
+      runExtras(gen);
+    } else {
       renderSummary(results, {
         hero: { label: '계산하지 못했습니다', value: '입력 확인', text: true, unit: '', sub: e.message },
         status: { state: 'critical', text: '계산 불가' },
@@ -103,39 +124,72 @@ async function recompute() {
   }
 }
 
-/** Plate-count scan and plate comparison: slower, so they run in slices after the main result. */
-async function deferred(gen, c, out) {
+/**
+ * Plate-count scan and plate comparison of a result, in slices: each `yield` is a point where the
+ * work may pause (to keep the page responsive) or be dropped (the inputs changed).
+ */
+function* extraSteps(c, out) {
+  // Neither part may leave its card saying "계산 중" for good, whatever goes wrong inside.
+  try {
+    const points = [];
+    for (const N of scanCounts(c, out.N)) {
+      points.push(ratePoint(c, out.prob, N));
+      if (points.length % 5 === 0) yield;
+    }
+    renderScan(results, c, out, points);
+  } catch (e) {
+    console.error(e);
+    scanMessage(results, '판 수에 따른 변화를 계산하지 못했습니다.');
+  }
+
+  const rows = [];
+  try {
+    for (const plate of base.plates) {
+      yield;
+      rows.push(designRow(c, plate));
+      renderCompare(results, rows, null, c.plate.id, base.plates.length - rows.length, pickPlate);
+    }
+  } catch (e) {
+    console.error(e);
+  }
+  renderCompare(results, rows, bestRow(rows), c.plate.id, 0, pickPlate);
+}
+
+/** Runs the unfinished scan and comparison in the background for as long as `gen` is the latest calculation. */
+async function runExtras(gen) {
+  const mine = extra;
+  if (!mine) return;
+  for (;;) {
+    await idle();
+    if (gen !== generation || extra !== mine) return;
+    if (mine.steps.next().done) break;
+  }
+  if (extra === mine) extra = null;
+}
+
+/** Finishes the scan and comparison at once: a saved sheet must not say "계산 중". */
+function finishExtras() {
+  if (!extra) return;
+  const { steps } = extra;
+  extra = null;
+  while (!steps.next().done);
+}
+
+/** Starts the slower parts of a new result: the plate-count scan and the plate comparison. */
+function deferred(gen, c, out) {
   const scanCard = document.getElementById('scan-card');
   const cmpCard = document.getElementById('compare-card');
   const applies = c.mode !== 'performance' && !!out.prob;
   scanCard.hidden = !applies;
   cmpCard.hidden = !applies;
+  extra = null;
   if (!applies) return;
   document.getElementById('scan-sub').textContent =
     c.mode === 'design' ? '같은 조건에서 판 수만 바꾼 결과. 점은 선정된 판 수입니다.' : '같은 조건에서 판 수만 바꾼 결과. 점은 입력한 판 수입니다.';
   scanMessage(results, '계산 중');
   renderCompare(results, [], null, c.plate.id, base.plates.length, pickPlate);
-  await idle();
-  if (gen !== generation) return;
-
-  const points = [];
-  for (const N of scanCounts(c, out.N)) {
-    points.push(ratePoint(c, out.prob, N));
-    if (points.length % 5 === 0) {
-      await idle();
-      if (gen !== generation) return;
-    }
-  }
-  renderScan(results, c, out, points);
-
-  const rows = [];
-  for (const plate of base.plates) {
-    await idle();
-    if (gen !== generation) return;
-    rows.push(designRow(c, plate));
-    renderCompare(results, rows, null, c.plate.id, base.plates.length - rows.length, pickPlate);
-  }
-  renderCompare(results, rows, bestRow(rows), c.plate.id, 0, pickPlate);
+  extra = { steps: extraSteps(c, out) };
+  runExtras(gen);
 }
 
 function pickPlate(row) {
@@ -166,14 +220,17 @@ function onInput(e) {
   schedule();
 }
 
+/** The unrounded values behind converted numbers (see convertKept), by field path. */
+const keptValues = new Map();
+
 function convertUnit(el, path) {
   const from = getPath(state, path);
   const to = el.value;
   const vPath = el.dataset.unitFor;
   const v = getPath(state, vPath);
   if (v == null || from === to) return;
-  let next = v;
-  if (el.dataset.unitKind === 'capacity') next = (v * CAPACITY_UNITS[from].toW) / CAPACITY_UNITS[to].toW;
+  let convert;
+  if (el.dataset.unitKind === 'capacity') convert = (x) => (x * CAPACITY_UNITS[from].toW) / CAPACITY_UNITS[to].toW;
   else {
     let rho = 1000;
     if (FLOW_UNITS[from].kind !== FLOW_UNITS[to].kind) {
@@ -184,12 +241,14 @@ function convertUnit(el, path) {
         /* keep water density */
       }
     }
-    next = kgsToFlow(flowToKgs(v, from, rho), to, rho);
+    convert = (x) => kgsToFlow(flowToKgs(x, from, rho), to, rho);
   }
-  next = roundSig(next, 6); // enough digits that changing the unit does not change the result
-  setPath(state, vPath, next);
+  // six digits on screen: enough that changing the unit does not change the result
+  const next = convertKept(keptValues.get(vPath), v, convert);
+  keptValues.set(vPath, next);
+  setPath(state, vPath, next.shown);
   const input = document.getElementById(idOf(vPath));
-  if (input) input.value = next;
+  if (input) input.value = next.shown;
 }
 
 function onChange(e) {
@@ -215,8 +274,12 @@ function onChange(e) {
 
 // ── export ───────────────────────────────────────────────────
 
+/** Why nothing can be exported right now, or '' when the result on screen belongs to the inputs on screen. */
+const exportBlocked = (what) => (!last ? `${what} 결과가 아직 없습니다.` : stale ? `입력값에 오류가 있어 화면의 결과는 이전 입력의 것입니다. 입력을 고친 뒤 다시 누르세요.` : '');
+
 async function copyReport() {
-  if (!last) return toast('복사할 결과가 아직 없습니다.');
+  const blocked = exportBlocked('복사할');
+  if (blocked) return toast(blocked);
   const text = textReport(last.vm);
   try {
     await navigator.clipboard.writeText(text);
@@ -228,7 +291,7 @@ async function copyReport() {
     ta.style.cssText = 'position:fixed;left:-999px;top:0';
     document.body.append(ta);
     ta.select();
-    let ok = false;
+    let ok;
     try {
       ok = document.execCommand('copy');
     } catch {
@@ -251,8 +314,15 @@ function collectCss() {
   return out;
 }
 
+/** The web-font link of this page, if it has one. The single-file build has none, so its reports make no web request either. */
+function webFontLink() {
+  const link = document.querySelector('link[rel="stylesheet"][href^="https://fonts.googleapis.com/"]');
+  return link ? `\n<link rel="stylesheet" href="${link.getAttribute('href').replace(/&/g, '&amp;')}">` : '';
+}
+
 /** The results panel as a self-contained HTML file that prints well. */
 function reportHtml() {
+  finishExtras();
   const clone = results.cloneNode(true);
   clone.classList.remove('stale');
   clone.querySelectorAll('.tooltip, #banner, [hidden]').forEach((n) => n.remove());
@@ -270,8 +340,7 @@ function reportHtml() {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BPHE 설계 계산서 ${date}</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=IBM+Plex+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<title>BPHE 설계 계산서 ${date}</title>${webFontLink()}
 <style>
 ${css}
 .layout { display: block; max-width: 1040px; }
@@ -303,7 +372,8 @@ async function initSave() {
     if (!downloads) return;
     btn.hidden = false;
     btn.addEventListener('click', async () => {
-      if (!last) return toast('저장할 결과가 아직 없습니다.');
+      const blocked = exportBlocked('저장할');
+      if (blocked) return toast(blocked);
       try {
         await downloads.save({ filename: name(), data: reportHtml() });
         toast('계산서를 저장했습니다.');
@@ -316,7 +386,8 @@ async function initSave() {
     // opened outside Claude (local server or the single-file build): an ordinary download
     btn.hidden = false;
     btn.addEventListener('click', () => {
-      if (!last) return toast('저장할 결과가 아직 없습니다.');
+      const blocked = exportBlocked('저장할');
+      if (blocked) return toast(blocked);
       const url = URL.createObjectURL(new Blob([reportHtml()], { type: 'text/html' }));
       const a = document.createElement('a');
       a.href = url;
@@ -379,9 +450,10 @@ async function start(saved) {
     return;
   }
   const hot = saved && typeof saved === 'object' && saved.v ? saved : null;
-  state = restoreState(hot ?? loadStored(), base.plateRecords);
+  state = restoreState(hot ?? loadStored(), base.plateRecords, knownOptions(base));
   fillPlateOptions(document.getElementById('f-plate-id'), base);
   renderDynamic(form, state, base);
+  document.getElementById('app-version').textContent = `v${VERSION}`;
   wire();
   initSave();
   await recompute();

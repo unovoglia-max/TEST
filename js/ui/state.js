@@ -1,6 +1,8 @@
 // The form's state: plain JSON, in the units the form shows.
 // One block of conditions is kept per duty, so each tab opens with its own example.
 
+import { CAPACITY_UNITS, FLOW_UNITS, MASS_FLOW_UNITS } from './units.js';
+
 export const STATE_VERSION = 1;
 export const STORAGE_KEY = 'bphe-designer-state-v1';
 
@@ -88,7 +90,9 @@ const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function overlay(def, saved) {
   if (!isObj(def)) {
     if (saved === undefined) return def;
-    if (def === null || saved === null) return typeof saved === 'number' || saved === null ? saved : def;
+    // an emptied number field is stored as null; texts and switches have no empty value
+    if (saved === null) return def === null || typeof def === 'number' ? null : def;
+    if (def === null) return typeof saved === 'number' ? saved : def;
     return typeof saved === typeof def ? saved : def;
   }
   const out = {};
@@ -96,8 +100,26 @@ function overlay(def, saved) {
   return out;
 }
 
-/** A complete, valid state from whatever was saved before (or nothing). */
-export function restoreState(saved, plateRecords) {
+/** The option lists that depend on the loaded data: which liquids and refrigerants exist. */
+export function knownOptions(base) {
+  return {
+    liquids: ['water', ...Object.keys(base.secondary?.solutions ?? {}), 'custom'],
+    refrigerants: (base.index ?? []).map((r) => r.id),
+  };
+}
+
+const REF_OPTIONS = {
+  evaporator: { inlet: ['x', 'Tliq'], outlet: ['SH', 'x'] },
+  condenser: { inlet: ['T', 'SH', 'sat'], outlet: ['SC', 'x'] },
+};
+
+/**
+ * A complete, valid state from whatever was saved before (or nothing).
+ * Every choice field is checked against its option list, so a form saved by another version
+ * (or damaged storage) can never select something this version does not have.
+ * `known` = knownOptions(base); without it the fluid names are not checked.
+ */
+export function restoreState(saved, plateRecords, known = {}) {
   const def = defaultState(plateRecords);
   if (!isObj(saved) || saved.v !== STATE_VERSION) return def;
   const s = overlay(def, saved);
@@ -107,7 +129,24 @@ export function restoreState(saved, plateRecords) {
   s.flow = oneOf(s.flow, ['counter', 'parallel'], def.flow);
   s.betaSel = oneOf(s.betaSel, ['H', 'M', 'L', 'custom'], def.betaSel);
   s.adv.outer = oneOf(s.adv.outer, ['auto', 'hot', 'cold'], 'auto');
-  for (const d of Object.keys(s.cases)) s.cases[d].basis = oneOf(s.cases[d].basis, ['Q', 'hot', 'cold'], 'Q');
+  const fixLiquid = (b, d) => {
+    b.given = oneOf(b.given, ['Tout', 'flow'], d.given);
+    b.flowUnit = oneOf(b.flowUnit, Object.keys(FLOW_UNITS), d.flowUnit);
+    if (known.liquids) b.fluid = oneOf(b.fluid, known.liquids, d.fluid);
+  };
+  for (const duty of Object.keys(s.cases)) {
+    const c = s.cases[duty];
+    const d = def.cases[duty];
+    c.basis = oneOf(c.basis, ['Q', 'hot', 'cold'], 'Q');
+    c.Qunit = oneOf(c.Qunit, Object.keys(CAPACITY_UNITS), d.Qunit);
+    for (const k of ['liq', 'hot', 'cold']) if (c[k]) fixLiquid(c[k], d[k]);
+    if (c.ref) {
+      c.ref.inlet = oneOf(c.ref.inlet, REF_OPTIONS[duty].inlet, d.ref.inlet);
+      c.ref.outlet = oneOf(c.ref.outlet, REF_OPTIONS[duty].outlet, d.ref.outlet);
+      c.ref.mdotUnit = oneOf(c.ref.mdotUnit, Object.keys(MASS_FLOW_UNITS), d.ref.mdotUnit);
+      if (known.refrigerants) c.ref.fluid = oneOf(c.ref.fluid, known.refrigerants, d.ref.fluid);
+    }
+  }
   if (s.plate.id !== 'custom' && !plateRecords.some((p) => p.id === s.plate.id)) s.plate = def.plate;
   return s;
 }

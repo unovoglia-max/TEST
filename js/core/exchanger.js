@@ -48,8 +48,18 @@ function setupStream(spec, side, flow, geom) {
     dir: sIn === 0 ? 1 : -1,
     pFlat: isRef ? spec.pRef : P_NOMINAL,
     prof: null,
+    // dp: latest pressure-drop estimate (reported). port: the relaxed port losses that belong to the
+    // pressure profile `prof` and place the nozzles (equal to dp.portIn/portOut once converged).
     dp: { friction: 0, accel: 0, static: 0, portIn: 0, portOut: 0, total: 0 },
+    port: { in: 0, out: 0 },
   };
+}
+
+const keepPressure = (st) => ({ prof: st.prof, dp: st.dp, port: st.port });
+function restorePressure(st, k) {
+  st.prof = k.prof;
+  st.dp = k.dp;
+  st.port = k.port;
 }
 
 const pressureAt = (st, s) => (st.prof ? interp1(st.prof.s, st.prof.p, s) : st.pFlat);
@@ -61,8 +71,8 @@ function resolveDuty(prob, hot, cold, geom) {
   // End states are specified at the nozzles; the port losses between nozzle
   // and channel are isenthalpic.
   for (const st of [hot, cold]) {
-    st.pNozIn = pressureAt(st, st.sIn) + st.dp.portIn;
-    st.pNozOut = pressureAt(st, st.sOut) - st.dp.portOut;
+    st.pNozIn = pressureAt(st, st.sIn) + st.port.in;
+    st.pNozOut = pressureAt(st, st.sOut) - st.port.out;
     st.hIn = st.fluid.hFromSpec(st.pNozIn, st.spec.inSpec);
     st.hOutSpec = st.spec.outSpec ? st.fluid.hFromSpec(st.pNozOut, st.spec.outSpec) : null;
   }
@@ -193,17 +203,21 @@ function film(st, sm, q, geom, opts) {
   return { h: r.h, regime: 'vapour', Re: r.Re };
 }
 
-/** Local heat flux and overall coefficient of one segment (fixed point on q). */
+/** Local heat flux and overall coefficient of one segment: the flux q with q = U(q) dT. */
 function solveSegment(hot, cold, smH, smC, dT, Rfix, geom, opts, mult, qGuess) {
-  let q = qGuess > 0 ? qGuess : 2000 * dT;
   let fh;
   let fc;
-  let U = 0;
-  let converged = false;
-  for (let it = 0; it < 60; it++) {
+  const overall = (q) => {
     fh = film(hot, smH, q, geom, opts);
     fc = film(cold, smC, q, geom, opts);
-    U = 1 / (1 / (fh.h * mult.hHot) + Rfix + 1 / (fc.h * mult.hCold));
+    return 1 / (1 / (fh.h * mult.hHot) + Rfix + 1 / (fc.h * mult.hCold));
+  };
+  let q = qGuess > 0 ? qGuess : 2000 * dT;
+  let U = 0;
+  let converged = false;
+  // successive substitution with a geometric-mean step: a few passes for almost every segment
+  for (let it = 0; it < 60; it++) {
+    U = overall(q);
     const qNew = U * dT;
     if (Math.abs(qNew - q) <= 1e-7 * qNew) {
       q = qNew;
@@ -211,6 +225,28 @@ function solveSegment(hot, cold, smH, smC, dT, Rfix, geom, opts, mult, qGuess) {
       break;
     }
     q = Math.sqrt(q * qNew);
+  }
+  if (!converged) {
+    // The substitution crawls when a film coefficient is almost proportional to the flux (superheated
+    // vapour on a wet wall at a very low mass flux). Bracket the root of U(q) dT - q, bisect on ln q.
+    const g = (x) => overall(x) * dT - x;
+    let a = q;
+    let fa = g(a);
+    if (fa !== 0) {
+      const factor = fa > 0 ? 2 : 0.5;
+      let b = a * factor;
+      let fb = g(b);
+      for (let k = 0; k < 80 && fb !== 0 && fb > 0 === fa > 0; k++) {
+        a = b;
+        fa = fb;
+        b *= factor;
+        fb = g(b);
+      }
+      if (fb === 0) q = b;
+      else if (fb > 0 !== fa > 0) q = Math.exp(bisect((u) => g(Math.exp(u)), Math.log(a), Math.log(b), { tol: 1e-12, flo: fa, fhi: fb }));
+    }
+    U = overall(q);
+    converged = Math.abs(U * dT - q) <= 1e-6 * q;
   }
   return { U, q, hh: fh.h * mult.hHot, hc: fc.h * mult.hCold, fh, fc, converged };
 }
@@ -256,8 +292,12 @@ function solveMesh(Q, nodes, hot, cold, geom, opts, mult, Rfix, prev) {
   return { nodes, nodeH, nodeC, dT, segs, Areq, minDT, minAt, allConverged };
 }
 
-/** Pressure drops of one stream on the solved mesh; updates the stream's pressure profile. */
-function updatePressure(st, sol, geom, multDp, relax) {
+/**
+ * Pressure drops of one stream on the solved mesh and the pressure profile they imply, with the
+ * reference nozzle of a refrigerant at its specified pressure. `res` is the distance of that
+ * profile from the one the mesh was solved with (at the nodes, then the two port losses).
+ */
+function pressureEstimate(st, sol, geom, multDp) {
   const n = sol.segs.length;
   const node = st.side === 'hot' ? sol.nodeH : sol.nodeC;
   const G = st.G;
@@ -296,10 +336,40 @@ function updatePressure(st, sol, geom, multDp, relax) {
   p[iIn] = pIn;
   if (st.dir === 1) for (let i = 0; i < n; i++) p[i + 1] = p[i] - drop[i];
   else for (let i = n - 1; i >= 0; i--) p[i] = p[i + 1] - drop[i];
-  if (relax < 1 && st.prof) {
-    for (let j = 0; j <= n; j++) p[j] = relax * p[j] + (1 - relax) * pressureAt(st, sol.nodes[j]);
+  const res = new Float64Array(n + 3);
+  for (let j = 0; j <= n; j++) res[j] = p[j] - pressureAt(st, sol.nodes[j]);
+  res[n + 1] = portIn - st.port.in;
+  res[n + 2] = portOut - st.port.out;
+  return {
+    p,
+    res,
+    iIn,
+    iOut,
+    port: { in: portIn, out: portOut },
+    dp: { friction, accel, static: stat, portIn, portOut, total: channel + portIn + portOut },
+  };
+}
+
+/**
+ * Moves the stream's pressure profile and port losses the fraction `relax` of the way from their
+ * present values to the estimate `est` made on the mesh of `sol`.
+ * Returns how far the stream still is from a fixed point [Pa]: the change of the total pressure
+ * drop since the last estimate, or the distance of the new profile from the estimate if larger.
+ */
+function applyPressure(st, sol, est, relax) {
+  const n = sol.segs.length;
+  const p = Float64Array.from(est.p);
+  const port = { ...est.port };
+  let lag = 0;
+  if (relax !== 1) {
+    port.in = st.port.in + relax * est.res[n + 1];
+    port.out = st.port.out + relax * est.res[n + 2];
+    for (let j = 0; j <= n; j++) {
+      p[j] = est.p[j] - (1 - relax) * est.res[j];
+      lag = Math.max(lag, Math.abs(est.p[j] - p[j]));
+    }
     // keep the reference nozzle exactly at its specified pressure
-    const shift = st.isRef ? (st.spec.pRefAt === 'in' ? st.spec.pRef - portIn - p[iIn] : st.spec.pRef + portOut - p[iOut]) : 0;
+    const shift = st.isRef ? (st.spec.pRefAt === 'in' ? st.spec.pRef - port.in - p[est.iIn] : st.spec.pRef + port.out - p[est.iOut]) : 0;
     if (shift !== 0) for (let j = 0; j <= n; j++) p[j] += shift;
   }
   if (st.isRef) {
@@ -307,16 +377,41 @@ function updatePressure(st, sol, geom, multDp, relax) {
       if (!(p[j] >= st.fluid.pMin && p[j] <= st.fluid.pMax)) {
         throw new InfeasibleError(
           'pressure',
-          `${st.fluid.id}: 압력강하가 너무 커서 냉매 압력이 물성 데이터 범위를 벗어납니다. 판 수를 늘리거나 유량을 줄이세요.`
+          `${st.fluid.id}: 압력강하를 반영하면 냉매 압력이 물성 데이터 범위(${(st.fluid.pMin / 1e5).toFixed(2)}~${(st.fluid.pMax / 1e5).toFixed(1)} bar)를 벗어납니다. 포화온도가 데이터 범위의 끝에 가깝거나 압력강하가 너무 큰 조건입니다.`
         );
       }
     }
   }
-  const total = channel + portIn + portOut;
-  const change = Math.abs(total - st.dp.total);
+  const change = Math.abs(est.dp.total - st.dp.total);
   st.prof = { s: Array.from(sol.nodes), p: Array.from(p) };
-  st.dp = { friction, accel, static: stat, portIn, portOut, total };
-  return change;
+  st.dp = est.dp;
+  st.port = port;
+  return Math.max(change, lag);
+}
+
+/**
+ * Aitken's dynamic relaxation for the pressure iteration: the step along the residual that would
+ * have removed it, judged from how the residual changed over the last update (which used the
+ * relaxation prev.relax). prev and cur hold, per stream, the mesh nodes and the residuals there.
+ */
+function aitkenRelaxation(prev, cur) {
+  let num = 0;
+  let den = 0;
+  for (const side of ['hot', 'cold']) {
+    const a = prev[side];
+    const b = cur[side];
+    const na = a.s.length;
+    const nb = b.s.length;
+    for (let j = 0; j < nb + 2; j++) {
+      // nodes first (the meshes differ between passes), then the two port losses
+      const r0 = j < nb ? interp1(a.s, a.res, b.s[j]) : a.res[na + (j - nb)];
+      const d = b.res[j] - r0;
+      num += r0 * d;
+      den += d * d;
+    }
+  }
+  if (!(den > 0)) return prev.relax;
+  return clamp((-prev.relax * num) / den, 0.1, 1);
 }
 
 function streamReport(st, sol, geom) {
@@ -325,8 +420,8 @@ function streamReport(st, sol, geom) {
   const chIn = node[st.dir === 1 ? 0 : n];
   const chOut = node[st.dir === 1 ? n : 0];
   // nozzle states (after / before the port losses)
-  const pNozIn = st.prof.p[st.dir === 1 ? 0 : n] + st.dp.portIn;
-  const pNozOut = st.prof.p[st.dir === 1 ? n : 0] - st.dp.portOut;
+  const pNozIn = st.prof.p[st.dir === 1 ? 0 : n] + st.port.in;
+  const pNozOut = st.prof.p[st.dir === 1 ? n : 0] - st.port.out;
   const a = st.isRef ? st.fluid.state(pNozIn, st.hIn) : chIn;
   const b = st.isRef ? st.fluid.state(pNozOut, st.hOut) : chOut;
   let hA = 0;
@@ -446,7 +541,7 @@ function zoneReport(sol) {
 export function rateExchanger(prob) {
   const geom = prob.geom;
   const flow = prob.flow === 'parallel' ? 'parallel' : 'counter';
-  const opts = { xDryout: 0.9, nBase: 36, maxOuter: 20, ...(prob.options ?? {}) };
+  const opts = { xDryout: 0.9, nBase: 36, maxOuter: 30, ...(prob.options ?? {}) };
   opts.xDryout = clamp(opts.xDryout, 0.5, 0.999);
   const mult = { hHot: 1, hCold: 1, dpHot: 1, dpCold: 1, ...(prob.mult ?? {}) };
   const fouling = { hot: 0, cold: 0, ...(prob.fouling ?? {}) };
@@ -461,16 +556,44 @@ export function rateExchanger(prob) {
   try {
     hot = setupStream(prob.hot, 'hot', flow, geom);
     cold = setupStream(prob.cold, 'cold', flow, geom);
+    // kept: pressure state behind the last pass that worked, the estimates made from that pass and
+    // the relaxation with which they were applied
+    let kept = null;
+    let struggling = false;
     for (let it = 0; it < opts.maxOuter; it++) {
       iterations = it + 1;
-      Q = resolveDuty(prob, hot, cold, geom);
-      const nodes = buildMesh(hot, cold, opts.nBase);
-      const next = solveMesh(Q, nodes, hot, cold, geom, opts, mult, Rfix, sol);
+      let next;
+      for (let step = 1; ; step *= 0.5) {
+        try {
+          Q = resolveDuty(prob, hot, cold, geom);
+          next = solveMesh(Q, buildMesh(hot, cold, opts.nBase), hot, cold, geom, opts, mult, Rfix, sol);
+          break;
+        } catch (e) {
+          // A pressure update can overshoot and make the temperatures cross although the converged
+          // state does not. Return to the pressures of the last pass that worked and repeat its
+          // update with half the step. When the temperatures really cross, the steps shrink until
+          // this gives up.
+          if (!(e instanceof InfeasibleError) || e.code !== 'pinch' || !kept || step < 1 / 16) throw e;
+          struggling = true;
+          restorePressure(hot, kept.hot);
+          restorePressure(cold, kept.cold);
+          kept.used = kept.relax * step * 0.5;
+          applyPressure(hot, sol, kept.estH, kept.used);
+          applyPressure(cold, sol, kept.estC, kept.used);
+        }
+      }
       const dA = sol ? Math.abs(next.Areq - sol.Areq) / next.Areq : 1;
       sol = next;
-      const relax = it === 0 ? 1 : 0.7;
-      const chH = updatePressure(hot, sol, geom, mult.dpHot, relax);
-      const chC = updatePressure(cold, sol, geom, mult.dpCold, relax);
+      const estH = pressureEstimate(hot, sol, geom, mult.dpHot);
+      const estC = pressureEstimate(cold, sol, geom, mult.dpCold);
+      const res = { hot: { s: sol.nodes, res: estH.res }, cold: { s: sol.nodes, res: estC.res } };
+      // Plain damped substitution settles almost every case within a few passes. When an update had
+      // to be taken back, or the passes drag on, the step is chosen from the residuals instead.
+      let relax = it === 0 ? 1 : 0.7;
+      if (kept && (struggling || it >= 8)) relax = aitkenRelaxation({ ...kept.res, relax: kept.used }, res);
+      kept = { hot: keepPressure(hot), cold: keepPressure(cold), relax, used: relax, estH, estC, res };
+      const chH = applyPressure(hot, sol, estH, relax);
+      const chC = applyPressure(cold, sol, estC, relax);
       const tolH = Math.max(0.5, 2e-5 * Math.abs(hot.dp.total));
       const tolC = Math.max(0.5, 2e-5 * Math.abs(cold.dp.total));
       if (it > 0 && dA < 1e-6 && chH < tolH && chC < tolC) {

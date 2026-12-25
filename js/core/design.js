@@ -26,6 +26,8 @@ import { makeGeometry } from './geometry.js';
 import { rateExchanger } from './exchanger.js';
 import { solveBracketed, K0 } from './util.js';
 
+const fmt = (v, d = 1) => v.toFixed(d);
+
 export class SpecError extends Error {
   constructor(message) {
     super(message);
@@ -56,11 +58,26 @@ function refrigerantStream(c, side) {
   if (evap && s.inlet.kind === 'Tliq') {
     // isenthalpic expansion of liquid at the given temperature
     const Tb = f.sat(pRef).Tbub;
-    if (s.inlet.value <= Tb) throw new SpecError('팽창밸브 전 액온도가 증발온도보다 낮습니다.');
-    inSpec = { kind: 'h', value: f.liquidAtT(s.inlet.value).h };
+    // equal temperatures (no flash gas) are allowed; the margin keeps rounding from deciding
+    if (s.inlet.value < Tb - 1e-6) throw new SpecError('팽창밸브 전 액온도가 증발온도(기포점)보다 낮습니다.');
+    const liq = f.liquidAtT(s.inlet.value);
+    // Above the saturated-liquid table (a few kelvin below the critical point) the enthalpy would be
+    // a constant-cp guess, and above the critical temperature it is not set by temperature at all.
+    if (liq.extrapolated) {
+      throw new SpecError(
+        `팽창밸브 전 액온도 ${fmt(s.inlet.value - K0, 2)} °C 가 ${f.id} 물성 데이터의 액체 범위(최고 ${fmt(f.TbubMax - K0, 2)} °C)를 벗어났습니다.` +
+          (f.id === 'R744' ? ' CO₂ 초임계(가스쿨러) 운전은 계산할 수 없습니다.' : ''),
+      );
+    }
+    inSpec = { kind: 'h', value: liq.h };
   }
-  if (!evap && s.inlet.kind === 'T' && s.inlet.value < s.Tsat) {
-    throw new SpecError('응축기 냉매 입구온도가 응축온도(이슬점)보다 낮습니다. 과열 증기 온도를 입력하세요.');
+  if (!evap && s.inlet.kind === 'T') {
+    // A discharge-gas temperature is the superheat above the condensing dew point as typed. Comparing
+    // it with a dew point recomputed from the nozzle pressure would let rounding (1e-12 K) decide
+    // between saturated vapour and saturated liquid when the two temperatures are equal.
+    const sh = s.inlet.value - s.Tsat;
+    if (sh < 0) throw new SpecError('응축기 냉매 입구온도가 응축온도(이슬점)보다 낮습니다. 과열 증기 온도를 입력하세요.');
+    inSpec = { kind: 'SH', value: sh };
   }
   return { fluid: f, mdot: s.mdot ?? null, inSpec, outSpec: s.outlet, pRef, pRefAt: evap ? 'out' : 'in' };
 }
@@ -159,22 +176,30 @@ export function meets(c, r) {
   return { ok: thermal && dpHot && dpCold, thermal, dpHot, dpCold };
 }
 
-/** Plate counts considered in design mode. */
+/**
+ * Plate counts considered in design mode: the plate's own range (never fewer than 3 plates, which
+ * make one channel a side), even counts only unless the case says otherwise. Can be empty: an odd
+ * range of one count with even counts asked for.
+ */
 export function candidateCounts(c) {
-  const lo = Math.max(c.plate.Nmin ?? 4, 4);
-  const hi = Math.max(lo, c.plate.Nmax ?? 200);
+  const lo = Math.max(Math.ceil(c.plate.Nmin ?? 4), 3);
+  const hi = Math.floor(c.plate.Nmax ?? 200);
   const out = [];
   const even = c.evenOnly !== false;
   for (let N = lo; N <= hi; N++) if (!even || N % 2 === 0) out.push(N);
   return out;
 }
 
+/** A plate count is accepted only when its calculation settled: an unsettled iteration can show a margin it does not have. */
+const accepted = (r, check) => check.ok && r.converged === true;
+
 function summarise(N, r, check) {
   if (!r.feasible) return { N, feasible: false, ok: false, reason: r.reason, message: r.message };
   return {
     N,
     feasible: true,
-    ok: check.ok,
+    ok: accepted(r, check),
+    converged: r.converged,
     thermal: check.thermal,
     dpHotOk: check.dpHot,
     dpColdOk: check.dpCold,
@@ -189,36 +214,43 @@ function summarise(N, r, check) {
 }
 
 /**
- * Design: smallest plate count that satisfies the case. Margin grows and
- * pressure drop falls with the plate count, so a binary search is used and
- * the neighbourhood of the result is checked afterwards.
+ * Design: smallest plate count that satisfies the case with a converged
+ * calculation. Margin grows and pressure drop falls with the plate count, so
+ * a binary search is used and the neighbourhood of the result is checked
+ * afterwards.
  */
 export function designPlates(c, prob = buildProblem(c)) {
   const Ns = candidateCounts(c);
+  if (!Ns.length) {
+    throw new SpecError(
+      `판 수 범위 ${c.plate.Nmin ?? 4}~${c.plate.Nmax ?? 200}매 안에 ${c.evenOnly !== false ? '짝수 ' : ''}판 수가 없습니다. 판 수 범위를 넓히거나 "짝수 판 수만" 설정을 끄세요.`,
+    );
+  }
   const cache = new Map();
   const evalAt = (i) => {
     if (!cache.has(i)) {
       const r = rate(c, Ns[i], prob);
-      cache.set(i, { r, check: meets(c, r) });
+      const check = meets(c, r);
+      cache.set(i, { r, check, pass: accepted(r, check) });
     }
     return cache.get(i);
   };
   let lo = 0;
   let hi = Ns.length - 1;
   let found = -1;
-  if (evalAt(hi).check.ok) {
+  if (evalAt(hi).pass) {
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (evalAt(mid).check.ok) hi = mid;
+      if (evalAt(mid).pass) hi = mid;
       else lo = mid + 1;
     }
     found = lo;
     // guard against small non-monotonic steps (regime changes)
-    while (found > 0 && evalAt(found - 1).check.ok) found--;
+    while (found > 0 && evalAt(found - 1).pass) found--;
   } else {
     // not monotonic or simply impossible: look for any passing count from the top
     for (let i = Ns.length - 2; i >= 0 && i >= Ns.length - 12; i--) {
-      if (evalAt(i).check.ok) found = i;
+      if (evalAt(i).pass) found = i;
     }
   }
   const idx = found >= 0 ? found : Ns.length - 1;
@@ -227,7 +259,8 @@ export function designPlates(c, prob = buildProblem(c)) {
   if (found < 0) {
     if (!r.feasible) limiting = r.reason;
     else if (!check.thermal) limiting = 'thermal';
-    else limiting = 'pressure-drop';
+    else if (!check.ok) limiting = 'pressure-drop';
+    else limiting = 'convergence';
   }
   // what rules out the next smaller count: tells whether area or pressure drop sets the size
   let below = null;
@@ -307,23 +340,51 @@ export function performance(c) {
   const geom = geometryFor(c, c.N);
   const run = (Q) =>
     rateExchanger({ geom, flow: c.flow, Q, hot: spec.hot, cold: spec.cold, fouling: c.fouling, mult: c.mult, options: c.options });
+  // duties at which the calculation was impossible, with the reason
+  const refused = [];
   const f = (Q) => {
     const r = run(Q);
-    return r.feasible ? r.margin : -Infinity;
+    if (r.feasible) return r.margin;
+    refused.push({ Q, reason: r.reason, message: r.message });
+    return -Infinity;
   };
   const lo = 1e-4 * Qmax;
   const flo = f(lo);
-  if (!(flo > 0)) throw new SpecError('성능 계산의 초기 구간을 찾지 못했습니다. 입력 조건을 확인하세요.');
+  if (!(flo > 0)) {
+    // refused even at next to no duty: pass on the reason (property range, pressure range)
+    if (refused.length) throw new SpecError(`성능 계산을 시작하지 못했습니다. ${refused[0].message}`);
+    throw new SpecError('성능 계산의 초기 구간을 찾지 못했습니다. 입력 조건을 확인하세요.');
+  }
   const sol = solveBracketed(f, lo, Qmax * (1 - 1e-9), { xtol: 1e-8, ftol: 1e-7, maxIter: 200, flo });
-  const result = run(sol.x);
-  return { Q: sol.x, Qmax, result, converged: sol.converged && result.feasible };
+  if (!Number.isFinite(sol.x)) throw new SpecError('성능 계산의 해 구간을 찾지 못했습니다. 입력 조건을 확인하세요.');
+  let Q = sol.x;
+  let result = run(Q);
+  // Next to a temperature cross the margin falls from positive to negative within the tolerance on
+  // the duty. Report the side on which the installed area is sufficient.
+  if (!(result.feasible && result.margin >= -1e-6) && sol.pos !== Q) {
+    const safe = run(sol.pos);
+    if (safe.feasible) {
+      Q = sol.pos;
+      result = safe;
+    }
+  }
+  // Area left over at the answer means the search did not end where the area is used up but where
+  // the calculation stopped being possible. The refusal just above the answer says why: the
+  // temperatures met (a real limit of the exchanger), or the property tables or the pressure range
+  // ran out (a limit of this program, so the duty found is not the exchanger's performance).
+  let limit = null;
+  if (result.feasible && result.margin > 1e-3) {
+    const above = refused.filter((x) => x.Q > Q).sort((a, b) => a.Q - b.Q)[0];
+    if (above) limit = { reason: above.reason, message: above.message };
+  }
+  return { Q, Qmax, result, converged: sol.converged && result.feasible, limit };
 }
 
 /** Run the calculation mode of the case. */
 export function solveCase(c) {
   if (c.mode === 'performance') {
     const p = performance(c);
-    return { mode: 'performance', N: c.N, result: p.result, Qmax: p.Qmax, found: p.converged };
+    return { mode: 'performance', N: c.N, result: p.result, Qmax: p.Qmax, found: p.converged, limit: p.limit };
   }
   const prob = buildProblem(c);
   if (c.mode === 'rating') {
@@ -375,8 +436,6 @@ export function autoSelect(c, plates) {
 // Engineering checks on a finished calculation
 // ---------------------------------------------------------------------------
 
-const fmt = (v, d = 1) => v.toFixed(d);
-
 /**
  * Plain-language checks. Returns [{ level: 'error' | 'warn' | 'info', code, text }].
  */
@@ -392,7 +451,9 @@ export function assess(c, out) {
     const why =
       out.limiting === 'thermal'
         ? `최대 판 수(${out.N}매)에서도 여유율이 ${fmt(r.margin * 100)} % 로 요구값(${fmt((c.margin ?? 0) * 100)} %)에 못 미칩니다. 더 큰 판형을 선택하세요.`
-        : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. 더 큰 판형이나 낮은 쉐브론 각(L)을 검토하세요.`;
+        : out.limiting === 'convergence'
+          ? `최대 판 수(${out.N}매)까지 살폈지만, 요구 조건을 만족하면서 반복 계산이 수렴하는 판 수를 찾지 못했습니다. 두 유체의 온도가 거의 맞닿는 조건이므로 온도 조건을 완화하거나 다른 판형을 선택하세요.`
+          : `최대 판 수(${out.N}매)에서도 압력강하 제한을 만족하지 못합니다. 더 큰 판형이나 낮은 쉐브론 각(L)을 검토하세요.`;
     add('error', 'no-solution', why);
   }
   if (out.mode === 'design' && out.found && out.N === candidateCounts(c)[0] && r.margin > 0.5) {
@@ -415,8 +476,33 @@ export function assess(c, out) {
     if (!out.check.dpHot) add('error', 'dp-hot', `고온측 압력강하 ${fmt(r.hot.dp.total / 1000)} kPa 가 허용값을 초과합니다.`);
     if (!out.check.dpCold) add('error', 'dp-cold', `저온측 압력강하 ${fmt(r.cold.dp.total / 1000)} kPa 가 허용값을 초과합니다.`);
   }
+  if (out.mode !== 'design') {
+    const lo = Math.max(c.plate.Nmin ?? 4, 3);
+    const hi = c.plate.Nmax ?? 200;
+    if (out.N < lo || out.N > hi) {
+      add('warn', 'count-range', `판 수 ${out.N}매는 이 판형의 판 수 범위(${lo}~${hi}매) 밖입니다. 그 판 수로 제작되는지 확인하세요.`);
+    }
+  }
   if (!r.converged) add('warn', 'convergence', '반복 계산이 허용오차 안으로 수렴하지 않았습니다. 결과를 참고용으로만 사용하세요.');
-  if (r.minApproach.dT < 1.0) {
+  // performance: the duty normally ends where the installed area is just used up (margin 0). A margin
+  // left over means the temperatures met first, so the duty is set by the conditions, not by the area.
+  const tempLimited = out.mode === 'performance' && r.margin > 1e-3;
+  if (tempLimited && out.limit && out.limit.reason !== 'pinch') {
+    add(
+      'error',
+      'range-limited',
+      `이 교환기의 성능을 구하지 못했습니다. 열량이 ${fmt(r.Q / 1000)} kW 를 넘으면 계산이 불가능합니다. 사유: ${out.limit.message} 표시된 열량은 교환기의 성능이 아니라 계산이 가능한 범위의 끝이며, 전열면적은 아직 ${fmt(r.margin * 100, 0)} % 남아 있습니다.`,
+    );
+  } else if (tempLimited) {
+    add(
+      'info',
+      'temperature-limited',
+      `교환 열량이 전열면적이 아니라 온도 조건으로 정해졌습니다. 두 유체의 온도가 ${fmt(r.minApproach.dT, 2)} K 까지 가까워져 더는 열을 주고받을 수 없습니다. 판 수를 늘려도 열량은 늘지 않으며, ` +
+        (r.converged
+          ? `전열면적은 ${fmt(r.margin * 100, 0)} % 남습니다.`
+          : `남는 전열면적(약 ${fmt(r.margin * 100, 0)} %)과 압력강하는 계산이 수렴하지 않아 정확하지 않습니다.`),
+    );
+  } else if (r.minApproach.dT < 1.0) {
     add('warn', 'pinch', `최소 접근온도차가 ${fmt(r.minApproach.dT, 2)} K 로 매우 작습니다. 조건이 조금만 바뀌어도 필요 면적이 크게 변합니다.`);
   }
 
@@ -424,7 +510,18 @@ export function assess(c, out) {
     const s = r[side];
     const ko = SIDE_KO[side];
     const ref = isRef(c[side]);
+    const Tf = ref ? null : c[side].fluid.Tfreeze;
+    if (Tf != null && Math.min(s.Tin, s.Tout) < Tf - 1e-9) {
+      add('error', 'frozen-' + side, `${ko}(${s.fluid}): 온도가 ${fmt(Math.min(s.Tin, s.Tout) - K0)} °C 까지 내려가 어는점(${fmt(Tf - K0)} °C)보다 낮습니다. 실제로는 얼어서 운전할 수 없습니다. 부동액을 쓰거나 온도 조건을 바꾸세요.`);
+    }
     if (s.extrapolated) add('warn', 'range-' + side, `${ko}(${s.fluid}): 물성 데이터 범위를 벗어난 구간이 있어 외삽값을 사용했습니다.`);
+    if (s.dp.total < 0) {
+      add(
+        'info',
+        'dp-gain-' + side,
+        `${ko}: 압력강하가 음수(${fmt(s.dp.total / 1000, 2)} kPa)입니다. 출구 압력이 입구보다 높다는 뜻으로, 아래로 흐르며 응축되는 냉매의 정수두 회복이 마찰 손실보다 큰 경우입니다. 질량유속이 매우 낮습니다.`,
+      );
+    }
     if (s.dp.total > 0 && s.dp.port / s.dp.total > 0.3) {
       add('warn', 'port-' + side, `${ko}: 포트 압력강하가 전체의 ${fmt((s.dp.port / s.dp.total) * 100, 0)} % 입니다. 채널 간 유량 분배가 불균일해질 수 있습니다 (포트가 큰 판형 권장).`);
     }

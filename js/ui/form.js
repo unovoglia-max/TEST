@@ -3,7 +3,7 @@
 
 import { getPath } from './state.js';
 import { CAPACITY_UNITS, FLOW_UNITS, MASS_FLOW_UNITS, fx } from './units.js';
-import { liquidFrom } from './case.js';
+import { liquidFrom, plateDims } from './case.js';
 import { makeGeometry } from '../core/geometry.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -257,19 +257,8 @@ export function updateHints(root, state, base) {
   const facts = root.querySelector('#geom-facts');
   const rows = [];
   try {
-    const p = state.plate;
-    const plate = {
-      W: p.W / 1000,
-      Lp: p.Lp / 1000,
-      Lht: (p.Lht ?? p.Lp - p.Dport) / 1000,
-      Dport: p.Dport / 1000,
-      b: p.b / 1000,
-      pitch: p.pitch / 1000,
-      t: p.t / 1000,
-      kPlate: p.k,
-      areaPerPlate: p.area,
-    };
-    const g = makeGeometry(plate, state.beta, 10);
+    // the same checks as the calculation: nothing is derived from a dimension it would refuse
+    const g = makeGeometry(plateDims(state.plate), state.beta, 10);
     rows.push(['판당 전열면적', `${fx(g.Aplate, 4)} m²`], ['면적 확대계수 Φ', fx(g.phi, 3)], ['수력지름', `${fx(g.dh * 1000, 2)} mm`], ['채널 단면적', `${fx(g.Ach * 1e6, 0)} mm²`]);
   } catch {
     rows.push(['치수', '확인 필요']);

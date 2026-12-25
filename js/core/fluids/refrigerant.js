@@ -321,7 +321,8 @@ export class Refrigerant {
    *   { kind: 'x',  value }  vapour quality 0..1
    *   { kind: 'SH', value }  superheat above dew point [K]
    *   { kind: 'SC', value }  subcooling below bubble point [K]
-   *   { kind: 'T',  value }  temperature [K] (must be single phase)
+   *   { kind: 'T',  value, phase? }  temperature [K] of a single-phase state; phase 'vapour' | 'liquid'
+   *                          settles which one a temperature on the saturation line means
    *   { kind: 'h',  value }  enthalpy [J/kg]
    */
   hFromSpec(p, spec) {
@@ -336,9 +337,16 @@ export class Refrigerant {
       case 'SC':
         return spec.value <= 0 ? s.hl : this.liquidAtT(s.Tbub - spec.value).h;
       case 'T': {
+        // A temperature fixes a single-phase state only. On the saturation line of a pure fluid it
+        // could mean liquid or vapour: spec.phase ('vapour' | 'liquid') says which, and without it
+        // vapour is taken. The margin keeps a temperature that equals the saturation temperature up
+        // to rounding from landing on the other side of the latent heat.
         const T = spec.value;
-        if (T >= s.Tdew) return T === s.Tdew ? s.hv : this.vapour(p, T - s.Tdew, s).h;
-        if (T <= s.Tbub) return this.liquidAtT(T).h;
+        const tol = 1e-6;
+        if (spec.phase !== 'liquid' && T >= s.Tdew - tol) return T <= s.Tdew ? s.hv : this.vapour(p, T - s.Tdew, s).h;
+        if (spec.phase !== 'vapour' && T <= s.Tbub + tol) return this.liquidAtT(Math.min(T, s.Tbub)).h;
+        if (spec.phase === 'vapour') throw new RangeError(`${this.id}: 지정 온도가 이슬점보다 낮아 증기 상태가 아닙니다.`);
+        if (spec.phase === 'liquid') throw new RangeError(`${this.id}: 지정 온도가 기포점보다 높아 액체 상태가 아닙니다.`);
         throw new RangeError(`${this.id}: 지정 온도가 2상 영역(기포점~이슬점 사이)에 있어 상태를 결정할 수 없습니다.`);
       }
       default:

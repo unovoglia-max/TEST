@@ -38,6 +38,44 @@ function textWidth(s, size = 11) {
 }
 
 /**
+ * Ends of the value axis: the values with 8 % of their spread added at both ends. With a `floor`
+ * the lower padding stops there (no empty band below zero for values that cannot be negative), but
+ * a value below the floor is never cut off. Values that are not finite numbers are left out.
+ */
+export function valueRange(values, floor) {
+  const finite = values.filter(Number.isFinite);
+  if (!finite.length) return [floor ?? 0, (floor ?? 0) + 1];
+  let lo = Math.min(...finite);
+  let hi = Math.max(...finite);
+  if (hi === lo) {
+    hi += 1;
+    lo -= 1;
+  }
+  const pad = (hi - lo) * 0.08;
+  return [floor != null && lo >= floor ? Math.max(floor, lo - pad) : lo - pad, hi + pad];
+}
+
+/**
+ * The value axis of a chart with reference lines.
+ * A reference line is part of the range while it lies within three spreads of the plotted values.
+ * One further away would press the curves flat against the axis, so it stays outside the range and
+ * is only named at the edge of the plot it lies beyond: place 'above' or 'below' instead of 'line'.
+ * Returns { lo, hi, refs: [{ ...ref, place }] }; references that are not finite numbers are dropped.
+ * @param {number[]} values
+ * @param {{ include?: number[], floor?: number, refs?: Array<{ y: number, label?: string }> }} [opts]
+ */
+export function valueAxis(values, { include = [], floor, refs = [] } = {}) {
+  const plotted = [...values, ...include].filter(Number.isFinite);
+  const min = plotted.length ? Math.min(...plotted) : 0;
+  const max = plotted.length ? Math.max(...plotted) : 0;
+  const spread = max - min || Math.max(Math.abs(max), 1);
+  const place = (y) => (y > max + 3 * spread ? 'above' : y < min - 3 * spread ? 'below' : 'line');
+  const placed = refs.filter((r) => Number.isFinite(r.y)).map((r) => ({ ...r, place: place(r.y) }));
+  const [lo, hi] = valueRange([...plotted, ...placed.filter((r) => r.place === 'line').map((r) => r.y)], floor);
+  return { lo, hi, refs: placed };
+}
+
+/**
  * @param {HTMLElement} host
  * @param {object} spec
  *   label     accessible name of the chart
@@ -47,7 +85,7 @@ function textWidth(s, size = 11) {
  *   series    [{ name, color, points: Array<[x, y] | null>, dotAt?: index }]
  *   legend    [{ name, detail, color, dashed? }]
  *   legendHost  element that receives the legend instead of the chart's own top row
- *   hRefs     [{ y, label }]                    dashed reference lines
+ *   hRefs     [{ y, label }]                    dashed reference lines (see valueAxis for one far from the values)
  *   bands     [{ x0, x1, label }]               named ranges along x
  *   pinch     { x, y0, y1, label }              marked gap between two series
  *   marks     [{ x, y, label, color }]          highlighted points
@@ -112,15 +150,12 @@ export function lineChart(host, spec) {
   let x0 = Math.min(...spec.xs);
   let x1 = Math.max(...spec.xs);
   if (x1 === x0) x1 = x0 + 1;
-  let ymin = Math.min(...all.map((p) => p[1]), ...(spec.y.include ?? []));
-  let ymax = Math.max(...all.map((p) => p[1]), ...(spec.y.include ?? []));
-  if (ymax === ymin) {
-    ymax += 1;
-    ymin -= 1;
-  }
-  const padY = (ymax - ymin) * 0.08;
-  const yLo = spec.y.floor != null ? Math.max(spec.y.floor, ymin - padY) : ymin - padY;
-  const yHi = ymax + padY;
+  const axis = valueAxis(
+    all.map((p) => p[1]),
+    { include: spec.y.include, floor: spec.y.floor, refs: spec.hRefs },
+  );
+  const yLo = axis.lo;
+  const yHi = axis.hi;
   const yTicks = niceTicks(yLo, yHi, 5);
   const xTicks = spec.x.ticks ?? niceTicks(x0, x1, 6);
 
@@ -184,11 +219,20 @@ export function lineChart(host, spec) {
       root.append(svg('text', { class: 'c-text', x: cx, y: H - 4, 'text-anchor': 'middle' }, title));
     }
 
-    // reference lines: full width, name and number at the right end
-    for (const r of spec.hRefs ?? []) {
-      const y = Y(r.y);
-      root.append(svg('line', { class: 'c-ref', x1: m.l, x2: m.l + pw, y1: y, y2: y }));
-      root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: y - 5, 'text-anchor': 'end' }, r.label));
+    // reference lines: full width, name and number at the right end.
+    // One that lies beyond the axis is named at that edge, with an arrow pointing to where it is.
+    let nAbove = 0;
+    let nBelow = 0;
+    for (const r of axis.refs) {
+      if (r.place === 'line') {
+        const y = Y(r.y);
+        root.append(svg('line', { class: 'c-ref', x1: m.l, x2: m.l + pw, y1: y, y2: y }));
+        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: y - 5, 'text-anchor': 'end' }, r.label));
+      } else if (r.place === 'above') {
+        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: m.t + 11 + 14 * nAbove++, 'text-anchor': 'end' }, `${r.label} ↑`));
+      } else {
+        root.append(svg('text', { class: 'c-text c-halo', x: m.l + pw - 2, y: m.t + ph - 6 - 14 * nBelow++, 'text-anchor': 'end' }, `${r.label} ↓`));
+      }
     }
 
     // series

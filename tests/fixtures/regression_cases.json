@@ -1,0 +1,1652 @@
+[
+ {
+  "name": "performance next to a temperature limit: the area-limited duty is found",
+  "source": "stress seed 1, case 116",
+  "state": {
+   "v": 1,
+   "duty": "evaporator",
+   "mode": "performance",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 145900,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MPG",
+      "conc": 50,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": -18.9,
+      "given": "Tout",
+      "Tout": -24.1,
+      "flow": 34750,
+      "flowUnit": "kgh",
+      "foul": 0,
+      "dpMax": 27.3
+     },
+     "ref": {
+      "fluid": "R448A",
+      "Tsat": -27.6,
+      "inlet": "x",
+      "xIn": 0.22,
+      "Tliq": -1.96,
+      "outlet": "SH",
+      "SH": 7.2,
+      "xOut": 0.93,
+      "mdot": 3249,
+      "mdotUnit": "kgh",
+      "foul": 0.000017,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 60,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 30,
+      "given": "Tout",
+      "Tout": 35,
+      "flow": 10.4,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 40,
+      "inlet": "T",
+      "Tgas": 80,
+      "SHin": 30,
+      "outlet": "SC",
+      "SC": 3,
+      "xOut": 0,
+      "mdot": 980,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 188,
+    "Lp": 489,
+    "Dport": 20.8,
+    "b": 1.4,
+    "pitch": 7.65,
+    "t": 0.33,
+    "k": 15,
+    "pMax": 45,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 257
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 198,
+   "margin": 5,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1.35,
+    "hCold": 1,
+    "dpHot": 1.75,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "cold"
+   }
+  },
+  "expect": {
+   "mode": "performance",
+   "found": true,
+   "N": 198,
+   "converged": true,
+   "Q": 61118.893146426904,
+   "margin": 6.7029630734793955e-9,
+   "minApproach": 0.0703709704615676,
+   "dpHot": 1465789.96199038,
+   "dpCold": 56148.99443128657,
+   "notes": [
+    "pinch",
+    "port-hot",
+    "uport-hot",
+    "re-hot",
+    "port-cold",
+    "uvap-cold",
+    "mix-cold",
+    "distribution"
+   ]
+  }
+ },
+ {
+  "name": "nozzle pressures agree with the reported pressure drop",
+  "source": "stress seed 1, case 203",
+  "state": {
+   "v": 1,
+   "duty": "evaporator",
+   "mode": "performance",
+   "flow": "parallel",
+   "cases": {
+    "evaporator": {
+     "basis": "hot",
+     "Q": 3.148,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MEG",
+      "conc": 45,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": -5.06,
+      "given": "flow",
+      "Tout": -6.51,
+      "flow": 36.98,
+      "flowUnit": "lmin",
+      "foul": 0,
+      "dpMax": 52.9
+     },
+     "ref": {
+      "fluid": "R452B",
+      "Tsat": -22.8,
+      "inlet": "x",
+      "xIn": 0.21,
+      "Tliq": 17.6,
+      "outlet": "SH",
+      "SH": 7.6,
+      "xOut": 0.65,
+      "mdot": 0.01352,
+      "mdotUnit": "kgs",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 60,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 30,
+      "given": "Tout",
+      "Tout": 35,
+      "flow": 10.4,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 40,
+      "inlet": "T",
+      "Tgas": 80,
+      "SHin": 30,
+      "outlet": "SC",
+      "SC": 3,
+      "xOut": 0,
+      "mdot": 980,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "G2-530",
+    "W": 112,
+    "Lp": 479,
+    "Dport": 24,
+    "b": 2,
+    "pitch": 7.5,
+    "t": 0.3,
+    "k": 15,
+    "pMax": null,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 140
+   },
+   "betaSel": "M",
+   "beta": 47.5,
+   "N": 15,
+   "margin": 10,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1,
+    "hCold": 1.39,
+    "dpHot": 1,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "hot"
+   }
+  },
+  "expect": {
+   "mode": "performance",
+   "found": true,
+   "N": 15,
+   "converged": true,
+   "Q": 15122.322256348261,
+   "margin": -4.7585269058458834e-12,
+   "minApproach": 3.109433557687794,
+   "dpHot": 25670.487194643953,
+   "dpCold": 12539.650253166132,
+   "notes": [
+    "mix-cold",
+    "glide"
+   ]
+  }
+ },
+ {
+  "name": "parallel-flow condenser limited by temperature",
+  "source": "stress seed 1, case 264",
+  "state": {
+   "v": 1,
+   "duty": "condenser",
+   "mode": "performance",
+   "flow": "parallel",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 50,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 12,
+      "given": "Tout",
+      "Tout": 7,
+      "flow": 8.6,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 2,
+      "inlet": "x",
+      "xIn": 0.25,
+      "Tliq": 35,
+      "outlet": "SH",
+      "SH": 5,
+      "xOut": 0.9,
+      "mdot": 1070,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 8.844,
+     "Qunit": "RT",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 24.8,
+      "given": "Tout",
+      "Tout": 47.2,
+      "flow": 1195,
+      "flowUnit": "kgh",
+      "foul": 0,
+      "dpMax": 31
+     },
+     "ref": {
+      "fluid": "R32",
+      "Tsat": 49.5,
+      "inlet": "SH",
+      "Tgas": 76.5,
+      "SHin": 8.02,
+      "outlet": "SC",
+      "SC": 2,
+      "xOut": 0.5,
+      "mdot": 0.132,
+      "mdotUnit": "kgs",
+      "foul": 0,
+      "dpMax": 98.9
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "G4-700",
+    "W": 296,
+    "Lp": 567,
+    "Dport": 65,
+    "b": 2.3,
+    "pitch": 8.5,
+    "t": 0.4,
+    "k": 15,
+    "pMax": null,
+    "Lht": null,
+    "area": null,
+    "Nmin": 8,
+    "Nmax": 300
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 66,
+   "margin": 5,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1,
+    "hCold": 1,
+    "dpHot": 1,
+    "dpCold": 1,
+    "xDryout": 0.702,
+    "outer": "cold"
+   }
+  },
+  "expect": {
+   "mode": "performance",
+   "found": true,
+   "N": 66,
+   "converged": true,
+   "Q": 31497.883117938305,
+   "margin": 0.6096868885328595,
+   "minApproach": 0.027680124286405317,
+   "dpHot": -1987.5857862306425,
+   "dpCold": 123.02959521890077,
+   "notes": [
+    "temperature-limited",
+    "pressure",
+    "uch-cold",
+    "subcool-area"
+   ]
+  }
+ },
+ {
+  "name": "evaporator performance with a large refrigerant pressure drop",
+  "source": "stress seed 1, case 565",
+  "state": {
+   "v": 1,
+   "duty": "evaporator",
+   "mode": "performance",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 100400,
+     "Qunit": "kcalh",
+     "liq": {
+      "fluid": "MEA",
+      "conc": 11,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 19.2,
+      "given": "flow",
+      "Tout": 7.79,
+      "flow": 8.709,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 24.2
+     },
+     "ref": {
+      "fluid": "R1270",
+      "Tsat": -0.215,
+      "inlet": "Tliq",
+      "xIn": 0.13,
+      "Tliq": 40.7,
+      "outlet": "SH",
+      "SH": 8,
+      "xOut": 0.99,
+      "mdot": 0.3934,
+      "mdotUnit": "kgs",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 60,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 30,
+      "given": "Tout",
+      "Tout": 35,
+      "flow": 10.4,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 40,
+      "inlet": "T",
+      "Tgas": 80,
+      "SHin": 30,
+      "outlet": "SC",
+      "SC": 3,
+      "xOut": 0,
+      "mdot": 980,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 286,
+    "Lp": 1150,
+    "Dport": 55.4,
+    "b": 2.32,
+    "pitch": 5.59,
+    "t": 0.6,
+    "k": 21,
+    "pMax": 30,
+    "Lht": 1080,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 289
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 69,
+   "margin": 0,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1.19,
+    "hCold": 1,
+    "dpHot": 1,
+    "dpCold": 1,
+    "xDryout": 0.601,
+    "outer": "auto"
+   }
+  },
+  "expect": {
+   "mode": "performance",
+   "found": true,
+   "N": 69,
+   "converged": true,
+   "Q": 177882.31861135404,
+   "margin": 1.6080781151117662e-10,
+   "minApproach": 0.07936287616729487,
+   "dpHot": 11705.749072024188,
+   "dpCold": 38064.18086034639,
+   "notes": [
+    "pinch",
+    "distribution"
+   ]
+  }
+ },
+ {
+  "name": "condenser at a very low mass flux: wet desuperheating converges",
+  "source": "stress seed 1, case 899",
+  "state": {
+   "v": 1,
+   "duty": "condenser",
+   "mode": "design",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 50,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 12,
+      "given": "Tout",
+      "Tout": 7,
+      "flow": 8.6,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 2,
+      "inlet": "x",
+      "xIn": 0.25,
+      "Tliq": 35,
+      "outlet": "SH",
+      "SH": 5,
+      "xOut": 0.9,
+      "mdot": 1070,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 1.594,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 44.9,
+      "given": "flow",
+      "Tout": 50.2,
+      "flow": 0.07194,
+      "flowUnit": "kgs",
+      "foul": 0,
+      "dpMax": 25.5
+     },
+     "ref": {
+      "fluid": "R32",
+      "Tsat": 52.1,
+      "inlet": "SH",
+      "Tgas": 62,
+      "SHin": 40.2,
+      "outlet": "SC",
+      "SC": 5.7,
+      "xOut": 0.14,
+      "mdot": 17.77,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "G1-190",
+    "W": 69,
+    "Lp": 154,
+    "Dport": 16,
+    "b": 2,
+    "pitch": 7,
+    "t": 0.3,
+    "k": 15,
+    "pMax": null,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 60
+   },
+   "betaSel": "M",
+   "beta": 47.5,
+   "N": 36,
+   "margin": 0.545,
+   "evenOnly": false,
+   "adv": {
+    "hHot": 1,
+    "hCold": 1,
+    "dpHot": 0.702,
+    "dpCold": 1,
+    "xDryout": 0.678,
+    "outer": "hot"
+   }
+  },
+  "expect": {
+   "mode": "design",
+   "found": true,
+   "N": 39,
+   "converged": true,
+   "Q": 1594,
+   "margin": 0.012072217258946472,
+   "minApproach": 1.5065004784797793,
+   "dpHot": -488.54419430311555,
+   "dpCold": 130.24527504083676,
+   "notes": [
+    "g-hot",
+    "pressure",
+    "port-cold",
+    "uch-cold"
+   ]
+  }
+ },
+ {
+  "name": "condenser rating with a 0.007 K approach converges",
+  "source": "stress seed 1, case 1326",
+  "state": {
+   "v": 1,
+   "duty": "condenser",
+   "mode": "rating",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 50,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 12,
+      "given": "Tout",
+      "Tout": 7,
+      "flow": 8.6,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 2,
+      "inlet": "x",
+      "xIn": 0.25,
+      "Tliq": 35,
+      "outlet": "SH",
+      "SH": 5,
+      "xOut": 0.9,
+      "mdot": 1070,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 27.98,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MCA",
+      "conc": 15,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 41.6,
+      "given": "Tout",
+      "Tout": 45.8,
+      "flow": 7082,
+      "flowUnit": "kgh",
+      "foul": 0,
+      "dpMax": 10.5
+     },
+     "ref": {
+      "fluid": "R454B",
+      "Tsat": 48.2,
+      "inlet": "SH",
+      "Tgas": 67.7,
+      "SHin": 33.3,
+      "outlet": "SC",
+      "SC": 5.1,
+      "xOut": 0.17,
+      "mdot": 0.108,
+      "mdotUnit": "kgs",
+      "foul": 0,
+      "dpMax": 134
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 480,
+    "Lp": 1010,
+    "Dport": 58.8,
+    "b": 1.54,
+    "pitch": 5.71,
+    "t": 0.35,
+    "k": 15,
+    "pMax": null,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 44
+   },
+   "betaSel": "custom",
+   "beta": 62.5,
+   "N": 20,
+   "margin": 15,
+   "evenOnly": false,
+   "adv": {
+    "hHot": 1,
+    "hCold": 1,
+    "dpHot": 1,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "cold"
+   }
+  },
+  "expect": {
+   "mode": "rating",
+   "found": true,
+   "N": 20,
+   "converged": true,
+   "Q": 27980,
+   "margin": 0.4024937917006861,
+   "minApproach": 0.0072475069145525595,
+   "dpHot": 5233.515041351983,
+   "dpCold": 31187.51975274844,
+   "notes": [
+    "dp-cold",
+    "pinch",
+    "mix-hot",
+    "range-cold",
+    "subcool-area"
+   ]
+  }
+ },
+ {
+  "name": "evaporator design next to a temperature cross",
+  "source": "stress seed 2, case 211",
+  "state": {
+   "v": 1,
+   "duty": "evaporator",
+   "mode": "design",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "cold",
+     "Q": 115.5,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MCA",
+      "conc": 25,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20.7,
+      "given": "Tout",
+      "Tout": 11.8,
+      "flow": 12.99,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": null
+     },
+     "ref": {
+      "fluid": "R1270",
+      "Tsat": 10.1,
+      "inlet": "x",
+      "xIn": 0.32,
+      "Tliq": 24,
+      "outlet": "x",
+      "SH": 0,
+      "xOut": 0.62,
+      "mdot": 3834,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 60,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 30,
+      "given": "Tout",
+      "Tout": 35,
+      "flow": 10.4,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 40,
+      "inlet": "T",
+      "Tgas": 80,
+      "SHin": 30,
+      "outlet": "SC",
+      "SC": 3,
+      "xOut": 0,
+      "mdot": 980,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 261,
+    "Lp": 881,
+    "Dport": 47.4,
+    "b": 1.87,
+    "pitch": 8.38,
+    "t": 0.27,
+    "k": 21,
+    "pMax": 45,
+    "Lht": null,
+    "area": 0.255,
+    "Nmin": 4,
+    "Nmax": 335
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 101,
+   "margin": 5.87,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1.12,
+    "hCold": 1,
+    "dpHot": 1,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "cold"
+   }
+  },
+  "expect": {
+   "mode": "design",
+   "found": true,
+   "N": 130,
+   "converged": true,
+   "Q": 111639.35207706998,
+   "margin": 0.07474998517732345,
+   "minApproach": 0.0018954410122091758,
+   "dpHot": 14324.739416268312,
+   "dpCold": 40041.40676187561,
+   "notes": [
+    "pinch",
+    "distribution"
+   ]
+  }
+ },
+ {
+  "name": "parallel condenser performance, large plate count",
+  "source": "stress seed 2, case 1114",
+  "state": {
+   "v": 1,
+   "duty": "condenser",
+   "mode": "performance",
+   "flow": "parallel",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 50,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 12,
+      "given": "Tout",
+      "Tout": 7,
+      "flow": 8.6,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 2,
+      "inlet": "x",
+      "xIn": 0.25,
+      "Tliq": 35,
+      "outlet": "SH",
+      "SH": 5,
+      "xOut": 0.9,
+      "mdot": 1070,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "condenser": {
+     "basis": "hot",
+     "Q": 340.2,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MCA",
+      "conc": 17,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 14.3,
+      "given": "Tout",
+      "Tout": 18.6,
+      "flow": 76.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 38.5
+     },
+     "ref": {
+      "fluid": "R290",
+      "Tsat": 21.3,
+      "inlet": "SH",
+      "Tgas": 29.9,
+      "SHin": 15.2,
+      "outlet": "SC",
+      "SC": 2,
+      "xOut": 0.43,
+      "mdot": 0.9014,
+      "mdotUnit": "kgs",
+      "foul": 0.00012,
+      "dpMax": 11
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 391,
+    "Lp": 1700,
+    "Dport": 103,
+    "b": 3.03,
+    "pitch": 9.11,
+    "t": 0.25,
+    "k": 16.3,
+    "pMax": null,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 236
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 161,
+   "margin": 0,
+   "evenOnly": true,
+   "adv": {
+    "hHot": 1,
+    "hCold": 0.994,
+    "dpHot": 1.74,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "hot"
+   }
+  },
+  "expect": {
+   "mode": "performance",
+   "found": true,
+   "N": 161,
+   "converged": true,
+   "Q": 350156.6350618131,
+   "margin": -2.631450612966546e-12,
+   "minApproach": 0.024887264641904494,
+   "dpHot": 12505.608443566938,
+   "dpCold": 35683.31563312487,
+   "notes": [
+    "pinch"
+   ]
+  }
+ },
+ {
+  "name": "evaporator design whose smallest count does not settle",
+  "source": "stress seed 4, case 1019",
+  "state": {
+   "v": 1,
+   "duty": "evaporator",
+   "mode": "design",
+   "flow": "counter",
+   "cases": {
+    "evaporator": {
+     "basis": "Q",
+     "Q": 207.2,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "MPG",
+      "conc": 33,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 21.6,
+      "given": "Tout",
+      "Tout": 14.4,
+      "flow": 26.45,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": null
+     },
+     "ref": {
+      "fluid": "R22",
+      "Tsat": 12.7,
+      "inlet": "x",
+      "xIn": 0.027,
+      "Tliq": 29.6,
+      "outlet": "SH",
+      "SH": 0,
+      "xOut": 0.61,
+      "mdot": 1.096,
+      "mdotUnit": "kgs",
+      "foul": 0,
+      "dpMax": 40.1
+     }
+    },
+    "condenser": {
+     "basis": "Q",
+     "Q": 60,
+     "Qunit": "kW",
+     "liq": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 30,
+      "given": "Tout",
+      "Tout": 35,
+      "flow": 10.4,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "ref": {
+      "fluid": "R410A",
+      "Tsat": 40,
+      "inlet": "T",
+      "Tgas": 80,
+      "SHin": 30,
+      "outlet": "SC",
+      "SC": 3,
+      "xOut": 0,
+      "mdot": 980,
+      "mdotUnit": "kgh",
+      "foul": 0,
+      "dpMax": null
+     }
+    },
+    "liquid": {
+     "basis": "Q",
+     "Q": 100,
+     "Qunit": "kW",
+     "hot": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 60,
+      "given": "Tout",
+      "Tout": 45,
+      "flow": 5.8,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     },
+     "cold": {
+      "fluid": "water",
+      "conc": 30,
+      "custom": {
+       "label": "열매체유",
+       "rho": 870,
+       "cp": 2,
+       "k": 0.13,
+       "mu1": 20,
+       "T1": 40,
+       "mu2": 5,
+       "T2": 100
+      },
+      "Tin": 20,
+      "given": "Tout",
+      "Tout": 40,
+      "flow": 4.3,
+      "flowUnit": "m3h",
+      "foul": 0,
+      "dpMax": 50
+     }
+    }
+   },
+   "plate": {
+    "id": "custom",
+    "W": 460,
+    "Lp": 2010,
+    "Dport": 86,
+    "b": 1.83,
+    "pitch": 7.54,
+    "t": 0.31,
+    "k": 16.3,
+    "pMax": 30,
+    "Lht": null,
+    "area": null,
+    "Nmin": 4,
+    "Nmax": 363
+   },
+   "betaSel": "H",
+   "beta": 65,
+   "N": 40,
+   "margin": 0,
+   "evenOnly": false,
+   "adv": {
+    "hHot": 1,
+    "hCold": 1.02,
+    "dpHot": 1.02,
+    "dpCold": 1,
+    "xDryout": 0.9,
+    "outer": "cold"
+   }
+  },
+  "expect": {
+   "mode": "design",
+   "found": true,
+   "N": 98,
+   "converged": true,
+   "Q": 207200,
+   "margin": 0.184507589119709,
+   "minApproach": 0.0049220844420574394,
+   "dpHot": 59913.68798532644,
+   "dpCold": 37601.6968527042,
+   "notes": [
+    "pinch",
+    "distribution"
+   ]
+  }
+ }
+]

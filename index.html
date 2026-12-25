@@ -204,6 +204,7 @@
   <!-- ───────────────────────── results ───────────────────────── -->
   <section class="results" id="results" aria-label="계산 결과" aria-live="polite">
     <div id="banner" class="banner" hidden></div>
+    <noscript><div class="banner"><strong>자바스크립트가 꺼져 있습니다. </strong>이 프로그램은 브라우저에서 계산하므로 자바스크립트를 켜야 합니다.</div></noscript>
 
     <header class="summary card" id="summary">
       <div class="summary-main">
@@ -289,19 +290,38 @@
           <li>공개 상관식의 정확도는 열전달 ±20~30 % 수준이고, 2상 압력강하는 그보다 나쁩니다. 제조사 선정 프로그램 결과와 직접 대조한 적이 없습니다.</li>
           <li>판형 라이브러리는 실제 제품이 아니라 일반적인 치수로 만든 예시입니다. 실제 판은 주름 형상이 제조사마다 달라 성능이 다릅니다. 카탈로그 값이 있으면 판 치수에 직접 넣고, 보정계수로 맞추세요.</li>
           <li>R454B, R452B, R513A, R448A, R449A, R454C의 점도·열전도도·표면장력은 순수 성분 값에 혼합 규칙을 적용한 추정값입니다. 전용 모델이 있는 혼합냉매 네 가지로 같은 규칙을 검증했을 때 평균 4~5 %, 임계점 근처에서 최대 20 % 차이가 났습니다.</li>
+          <li>성능 계산에서 열량이 전열면적이 아니라 온도 조건으로 정해지는 경우 가운데 일부(냉매 자신의 압력강하가 온도 한계를 만드는 경우)는 반복 계산이 수렴하지 않습니다. 이때는 "수렴하지 않았습니다"라는 주의가 표시됩니다. 열량은 믿을 수 있지만 여유율과 압력강하는 참고값이며, 브라우저 종류에 따라 몇 % 다르게 나올 수 있습니다.</li>
+          <li>과냉 액체 냉매의 물성은 같은 온도의 포화액 값으로 근사합니다. 팽창밸브 전 액온도가 물성 표의 액체 범위(냉매마다 임계온도보다 몇 K 낮은 온도까지)를 넘으면 계산하지 않습니다.</li>
           <li>계산하지 않는 것: 냉매 분배기 압력강하, 채널 간 유량 불균일, 다중 패스, 윤활유 영향, 착상, CO₂ 초임계 가스쿨러.</li>
           <li>이 결과는 예비 설계와 검토에 쓰는 값입니다. 발주 전에는 제조사 선정 결과나 시험으로 확인하세요.</li>
         </ul>
       </div>
     </details>
 
-    <p class="footnote">공개 상관식으로 계산한 예비 설계값입니다. 제조사 선정 결과와 ±20~30 %, 2상 압력강하는 그 이상 차이 날 수 있습니다.</p>
+    <p class="footnote">공개 상관식으로 계산한 예비 설계값입니다. 제조사 선정 결과와 ±20~30 %, 2상 압력강하는 그 이상 차이 날 수 있습니다. <span id="app-version"></span></p>
   </section>
 </main>
 
 <button type="button" class="jump" id="jump" hidden><span id="jump-text">결과 보기</span><span aria-hidden="true"> ↓</span></button>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+<script>
+/* If the program never starts (a browser too old for it, or a damaged file), say so instead of
+   leaving an empty sheet. Plain ES5 on purpose: this must run where the program itself cannot. */
+(function () {
+  function check() {
+    if (window.__bpheStarted) return;
+    var b = document.getElementById('banner');
+    var sub = document.getElementById('hero-sub');
+    if (b) {
+      b.hidden = false;
+      b.innerHTML = '<strong>프로그램을 시작하지 못했습니다. </strong>브라우저가 오래되었거나 파일이 손상되었을 수 있습니다. 최신 버전의 Edge, Chrome, Firefox, Safari에서 다시 열어 보세요.';
+    }
+    if (sub) sub.textContent = '계산을 시작하지 못했습니다.';
+  }
+  window.addEventListener('load', function () { setTimeout(check, 1500); });
+})();
+</script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

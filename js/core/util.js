@@ -44,7 +44,7 @@ export function bisect(f, lo, hi, { tol = 1e-10, maxIter = 100, flo, fhi } = {})
   let a = lo;
   let b = hi;
   let fa = flo === undefined ? f(a) : flo;
-  let fb = fhi === undefined ? f(b) : fhi;
+  const fb = fhi === undefined ? f(b) : fhi;
   if (fa === 0) return a;
   if (fb === 0) return b;
   if (fa > 0 === fb > 0) throw new Error('bisect: root is not bracketed');
@@ -57,7 +57,6 @@ export function bisect(f, lo, hi, { tol = 1e-10, maxIter = 100, flo, fhi } = {})
       fa = fm;
     } else {
       b = m;
-      fb = fm;
     }
   }
   return 0.5 * (a + b);
@@ -67,16 +66,17 @@ export function bisect(f, lo, hi, { tol = 1e-10, maxIter = 100, flo, fhi } = {})
  * Root of a monotonic function whose value may be +Infinity/-Infinity
  * (an infeasible operating point) on part of the interval. Uses the Illinois
  * variant of regula falsi while both ends are finite, plain bisection
- * otherwise. Returns { x, fx, converged }.
+ * otherwise. Returns { x, fx, converged, pos }; pos is the end of the final
+ * bracket at which f is positive (x itself when f(x) >= 0).
  */
 export function solveBracketed(f, lo, hi, { xtol = 1e-7, ftol = 0, maxIter = 80, flo, fhi } = {}) {
   let a = lo;
   let b = hi;
   let fa = flo === undefined ? f(a) : flo;
   let fb = fhi === undefined ? f(b) : fhi;
-  if (fa === 0) return { x: a, fx: 0, converged: true };
-  if (fb === 0) return { x: b, fx: 0, converged: true };
-  if (fa > 0 === fb > 0) return { x: NaN, fx: NaN, converged: false };
+  if (fa === 0) return { x: a, fx: 0, converged: true, pos: a };
+  if (fb === 0) return { x: b, fx: 0, converged: true, pos: b };
+  if (fa > 0 === fb > 0) return { x: NaN, fx: NaN, converged: false, pos: NaN };
   let side = 0;
   for (let it = 0; it < maxIter; it++) {
     let m;
@@ -88,7 +88,7 @@ export function solveBracketed(f, lo, hi, { xtol = 1e-7, ftol = 0, maxIter = 80,
       m = 0.5 * (a + b);
     }
     const fm = f(m);
-    if (fm === 0 || Math.abs(fm) <= ftol) return { x: m, fx: fm, converged: true };
+    if (fm === 0 || Math.abs(fm) <= ftol) return { x: m, fx: fm, converged: true, pos: fm >= 0 ? m : fa > 0 ? a : b };
     if (fm > 0 === fa > 0) {
       a = m;
       fa = fm;
@@ -103,11 +103,11 @@ export function solveBracketed(f, lo, hi, { xtol = 1e-7, ftol = 0, maxIter = 80,
     if (Math.abs(b - a) <= xtol * Math.max(1, Math.abs(a), Math.abs(b))) {
       // return the end with the finite, smaller residual
       const useA = Number.isFinite(fa) && (!Number.isFinite(fb) || Math.abs(fa) <= Math.abs(fb));
-      return { x: useA ? a : b, fx: useA ? fa : fb, converged: true };
+      return { x: useA ? a : b, fx: useA ? fa : fb, converged: true, pos: fa > 0 ? a : b };
     }
   }
   const useA = Number.isFinite(fa) && (!Number.isFinite(fb) || Math.abs(fa) <= Math.abs(fb));
-  return { x: useA ? a : b, fx: useA ? fa : fb, converged: false };
+  return { x: useA ? a : b, fx: useA ? fa : fb, converged: false, pos: fa > 0 ? a : b };
 }
 
 /** Linear interpolation in a sorted array xs -> ys (clamped at the ends). */

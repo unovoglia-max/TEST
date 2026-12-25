@@ -9,7 +9,7 @@ import { buildCase, liquidFrom } from '../js/ui/case.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, SpecError } from '../js/core/design.js';
 import { describe, textReport, tqSpec } from '../js/ui/results.js';
 import { niceTicks } from '../js/ui/charts.js';
-import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed } from '../js/ui/units.js';
+import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed, convertKept, CAPACITY_UNITS } from '../js/ui/units.js';
 
 loadAllRefrigerants();
 const base = { index: refIndex, secondary, plateRecords: plates.plates, plates: plates.plates.map(plateFromRecord) };
@@ -222,4 +222,30 @@ test('axis ticks are round numbers inside the range', () => {
   assert.deepEqual(niceTicks(-3, 5.2, 5), [-2, 0, 2, 4]);
   const t = niceTicks(1.37, 1.52, 5);
   assert.ok(t.length >= 3 && t.every((v) => v >= 1.37 - 1e-9 && v <= 1.52 + 1e-9));
+});
+
+test('changing the unit and back returns the starting number', () => {
+  const step = (kept, shown, from, to) => convertKept(kept, shown, (x) => (x * CAPACITY_UNITS[from].toW) / CAPACITY_UNITS[to].toW);
+  for (const start of [50, 12.5, 0.75, 1234.56, 3.33333]) {
+    let k = step(undefined, start, 'kW', 'RT');
+    assert.equal(k.shown, roundSig(start / 3.516853, 6));
+    k = step(k, k.shown, 'RT', 'kcalh');
+    k = step(k, k.shown, 'kcalh', 'kW');
+    assert.equal(k.shown, start, `${start} kW came back as ${k.shown}`);
+    for (let i = 0; i < 20; i++) {
+      k = step(k, k.shown, 'kW', 'kcalh');
+      k = step(k, k.shown, 'kcalh', 'RT');
+      k = step(k, k.shown, 'RT', 'kW');
+    }
+    assert.equal(k.shown, start, 'no drift after many changes');
+  }
+  // a number typed after a conversion is taken as typed
+  const k = step(undefined, 50, 'kW', 'RT');
+  assert.equal(step(k, 20, 'RT', 'kW').shown, roundSig(20 * 3.516853, 6));
+  // flow: volume to mass and back at one density
+  const rho = 999.4;
+  let f = convertKept(undefined, 8.6, (x) => kgsToFlow(flowToKgs(x, 'm3h', rho), 'kgh', rho));
+  f = convertKept(f, f.shown, (x) => kgsToFlow(flowToKgs(x, 'kgh', rho), 'lmin', rho));
+  f = convertKept(f, f.shown, (x) => kgsToFlow(flowToKgs(x, 'lmin', rho), 'm3h', rho));
+  assert.equal(f.shown, 8.6);
 });
