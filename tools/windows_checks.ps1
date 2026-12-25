@@ -80,7 +80,7 @@ function Test-StandardUser {
   $sid = $null
   try {
     if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
-    New-LocalUser -Name $name -Password $secure -AccountNeverExpires -PasswordNeverExpires -Description 'temporary user of the BPHE Designer installer check' | Out-Null
+    New-LocalUser -Name $name -Password $secure -AccountNeverExpires -PasswordNeverExpires -Description 'temporary user of an installer check' | Out-Null
     $sid = ([System.Security.Principal.NTAccount]"$env:COMPUTERNAME\$name").Translate([System.Security.Principal.SecurityIdentifier]).Value
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name
     # a new local user belongs to no group but the one just given: say so if this machine does it differently
@@ -144,14 +144,37 @@ function Test-Defender {
   $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
   if (-not (Test-Path $scanner) -or -not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)) { Note $title 'Microsoft Defender is not on this machine: nothing was scanned.'; return }
   try { $status = Get-MpComputerStatus } catch { Note $title "Microsoft Defender does not answer ($($_.Exception.Message)): nothing was scanned."; return }
+  $prepared = @()
   if ($onRunner) {
-    # the runner image excludes its drives from scanning; without that the scan would look at nothing
+    # The runner image switches Defender off: its service is stopped, the drives are excluded and archives
+    # are not opened. Without undoing that the scan would look at nothing.
+    try {
+      $service = Get-Service WinDefend -ErrorAction Stop
+      $prepared += "service $($service.Status), start type $($service.StartType)"
+      if ($service.Status -ne 'Running') {
+        if ($service.StartType -eq 'Disabled') { Set-Service WinDefend -StartupType Manual -ErrorAction Stop }
+        Start-Service WinDefend -ErrorAction Stop
+        (Get-Service WinDefend).WaitForStatus('Running', '00:01:00')
+        $prepared += 'service started'
+      }
+    } catch { $prepared += "service not started: $($_.Exception.Message)" }
     try {
       $excluded = @((Get-MpPreference).ExclusionPath | Where-Object { $_ })
       if ($excluded.Count) { Remove-MpPreference -ExclusionPath $excluded }
-      Update-MpSignature -ErrorAction SilentlyContinue
-      $status = Get-MpComputerStatus
-    } catch { Write-Output "settings of Defender were not changed: $($_.Exception.Message)" }
+      Set-MpPreference -DisableArchiveScanning $false -DisableScriptScanning $false -DisableIOAVProtection $false
+      $prepared += "exclusions removed ($($excluded.Count)), archives and scripts are scanned"
+    } catch { $prepared += "settings not changed: $($_.Exception.Message)" }
+    try { Update-MpSignature -ErrorAction Stop; $prepared += 'definitions updated' } catch { $prepared += "definitions not updated: $($_.Exception.Message)" }
+    try { $status = Get-MpComputerStatus } catch { }
+  }
+  # what one run of the scanner says: 'threat', 'clean', or 'not run' with the reason
+  $scan = {
+    param([string]$path)
+    $text = (& $scanner -Scan -ScanType 3 -File $path -DisableRemediation 2>&1 | ForEach-Object { "$_" }) -join ' '
+    $verdict = 'not run'
+    if ($text -match 'found no threats') { $verdict = 'clean' }
+    elseif ($text -match 'found \d+ threats' -or $text -match 'Threat\s+:') { $verdict = 'threat' }
+    return @{ verdict = $verdict; text = $text; code = $LASTEXITCODE }
   }
   $work = Join-Path ([IO.Path]::GetTempPath()) "bphe-scan-$PID"
   $files = Join-Path $work 'files'
@@ -164,28 +187,30 @@ function Test-Defender {
     $controlFile = Join-Path $control 'control.txt'
     $testText = 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*'
     $controlSeen = $false
+    $controlSaid = 'removed by real-time protection'
     try { [IO.File]::WriteAllText($controlFile, $testText) } catch { $controlSeen = $true }
     Start-Sleep -Seconds 3
     if (-not (Test-Path -LiteralPath $controlFile)) { $controlSeen = $true }   # real-time protection took it
     else {
-      & $scanner -Scan -ScanType 3 -File $control -DisableRemediation | Out-Null
-      if ($LASTEXITCODE -eq 2) { $controlSeen = $true }
+      $c = & $scan $control
+      $controlSeen = $c.verdict -eq 'threat'
+      $controlSaid = "$($c.verdict), exit code $($c.code): $($c.text)"
     }
     Remove-Item -LiteralPath $controlFile -Force -ErrorAction SilentlyContinue
 
     $names = @(Get-ChildItem $dist -File | Where-Object { $_.Extension -in '.msi', '.zip', '.html' })
     $names | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $files }
-    $output = (& $scanner -Scan -ScanType 3 -File $files -DisableRemediation) -join ' '
-    $code = $LASTEXITCODE
-    $about = "engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion) of $($status.AntivirusSignatureLastUpdated), real-time protection $($status.RealTimeProtectionEnabled)"
+    $f = & $scan $files
+    $about = "engine $($status.AMEngineVersion), definitions $($status.AntivirusSignatureVersion) of $($status.AntivirusSignatureLastUpdated), real-time protection $($status.RealTimeProtectionEnabled); $($prepared -join '; ')"
     $list = ($names | ForEach-Object { $_.Name }) -join ', '
-    if (-not $controlSeen) { Note $title "NOT VALIDATED: the scanner did not report the standard test file, so its silence about $list means nothing ($about; exit code $code)." }
-    elseif ($code -eq 0) { Note $title "No threat found in $list; the standard test file was reported, so the scanner was looking ($about)." }
-    else {
+    if ($f.verdict -eq 'threat') {
       $threats = ''
       try { $threats = (Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Resources -join ',') -> threat id $($_.ThreatID)" }) -join '; ' } catch { }
-      Fail $title "The scan of $list ended with exit code $code ($about). $output $threats"
+      Fail $title "Microsoft Defender reports a threat in $list ($about). $($f.text) $threats"
     }
+    elseif ($f.verdict -eq 'not run') { Note $title "NOT RUN: the scanner did not scan on this machine, so nothing is known about $list ($about). Scanner: exit code $($f.code): $($f.text)" }
+    elseif (-not $controlSeen) { Note $title "NOT VALIDATED: the scanner found nothing in $list, but it did not report the standard test file either, so that means nothing ($about). Test file: $controlSaid" }
+    else { Note $title "No threat found in $list; the standard test file was reported as a threat, so the scanner was looking ($about)." }
   } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
   }

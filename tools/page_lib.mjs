@@ -126,7 +126,8 @@ export async function clipboardText(page) {
   await page.evaluate(() => navigator.clipboard.writeText('(empty)'));
   await page.click('#btn-copy');
   await page.waitForFunction(async () => (await navigator.clipboard.readText()) !== '(empty)', null, { timeout: 5000 }).catch(() => {});
-  return page.evaluate(() => navigator.clipboard.readText());
+  // Windows keeps clipboard text with CR LF line ends, whatever the page wrote: the page writes LF
+  return (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
 }
 
 /**

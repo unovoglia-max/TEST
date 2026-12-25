@@ -18,7 +18,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
@@ -133,7 +133,10 @@ if (ENGINE === 'webkitgtk') {
   }
   rec = { requests: [], steps: [], engine: `${ENGINE}${CHANNEL ? ` (${CHANNEL})` : ''} ${browser.version()}` };
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  await context.setOffline(true);
+  // No network. WebKit's offline switch refuses the file itself as well ("WebKit encountered an internal
+  // error"), so there every request to a server is aborted instead.
+  if (ENGINE === 'webkit') await context.route(/^(https?|wss?|ftp):/i, (route) => route.abort());
+  else await context.setOffline(true);
   await context.addInitScript(errorHook);
   const page = await context.newPage();
   page.on('request', (r) => rec.requests.push(r.url()));
@@ -174,7 +177,18 @@ const check = (name, ok, detail = '') => {
   if (!ok) failed.push(`${name}${detail ? '\n     ' + String(detail).split('\n').join('\n     ') : ''}`);
 };
 check('the script started', rec.started === 'true', rec.started);
-check('only the file itself was requested', rec.requests.length === 1 && rec.requests[0] === pathToFileURL(file).href, rec.requests.join('\n'));
+// Engines spell the address of the file differently (a resolved link in the path, the case of a drive letter),
+// and not every one reports the load of a local file: what counts is that nothing else was asked for.
+const itself = (u) => {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'file:' && decodeURIComponent(x.pathname).endsWith(`/${basename(file)}`);
+  } catch {
+    return false;
+  }
+};
+const reportsFiles = ENGINE === 'webkitgtk' || ENGINE === 'chromium';
+check('only the file itself was requested', rec.requests.every(itself) && (rec.requests.length === 1 || (!reportsFiles && rec.requests.length === 0)), rec.requests.join('\n'));
 check('the driver ran every step', rec.steps.length === steps.length && !rec.driver_errors, `${rec.steps.length}/${steps.length} ${JSON.stringify(rec.driver_errors ?? [])}`);
 const lines = [];
 let refused = 0;

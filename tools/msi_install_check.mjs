@@ -150,6 +150,13 @@ async function main() {
       const machineWide = reg(`HKLM\\${UNINSTALL}\\${pkg.productCode}`) ?? reg(`HKLM\\${UNINSTALL}\\${pkg.productCode}`, '/reg:32');
       return { user, machineWide, any: user ?? machineWide };
     };
+    // Whom Windows Installer itself says the product is installed for: '0' the user, '1' the machine.
+    // The registry hive that holds the entry of the list of installed programs is reported with it.
+    const assignment = (pkg) => {
+      const ask = `$i = New-Object -ComObject WindowsInstaller.Installer; $i.GetType().InvokeMember('ProductInfo', 'GetProperty', $null, $i, @('${pkg.productCode}', 'AssignmentType'))`;
+      const r = machine.run('powershell', ['-NoProfile', '-NonInteractive', '-Command', ask], 120000);
+      return r.status === 0 ? r.stdout.trim() : `not known (${String(r.stderr || r.error?.message || '').trim().split(/\r?\n/)[0]})`;
+    };
 
     /** The product `pkg` is installed, whole, and nothing of another build is left. */
     const present = (what, pkg, others = []) => {
@@ -180,7 +187,10 @@ async function main() {
       check(`${what}: the product's registry key`, !!own && lower(own.InstallDir ?? '') === lower(dirWin) && own.StartMenuShortcut === '0x1' && own.DesktopShortcut === '0x1' && Object.keys(own).length === 3, JSON.stringify(own));
       const entry = registered(pkg);
       check(`${what}: listed among the installed programs`, !!entry.any && entry.any.DisplayName === PRODUCT_NAME && entry.any.DisplayVersion === pkg.version && entry.any.Publisher === MANUFACTURER, JSON.stringify(entry.any));
-      if (machine.windows) check(`${what}: listed for the current user, not for the machine`, !!entry.user && !entry.machineWide, `user ${!!entry.user}, machine ${!!entry.machineWide}`);
+      if (machine.windows) {
+        const kind = assignment(pkg);
+        check(`${what}: installed for the current user, not for the machine`, kind === '0', `assignment type ${kind}; entry of the list under HKCU ${!!entry.user}, under HKLM ${!!entry.machineWide}`);
+      }
       for (const o of others) check(`${what}: the ${o.version} build is no longer listed`, !registered(o).any);
     };
     /** Nothing of the product is left. */
@@ -210,8 +220,13 @@ async function main() {
 
     // 1 — install, look, install again, repair
     console.log('1 install, install again, repair');
-    install('install', current);
+    const first = install('install', current);
     present('install', current);
+    if (machine.windows) {
+      const entry = registered(current);
+      const said = readLog(first.log).split(/\r?\n/).filter((l) => /ALLUSERS|MSIINSTALLPERUSER|privileges|assigned|per-machine|per-user/i.test(l)).slice(0, 8).map((l) => l.replace(/^MSI \([cs]\) \([0-9A-F:]+\) \[[\d:]+\]: /, '').trim());
+      notes.push(`assignment type ${assignment(current)} (0 is per user); the entry of the list of installed programs is under ${entry.user ? 'HKCU' : ''}${entry.user && entry.machineWide ? ' and ' : ''}${entry.machineWide ? 'HKLM' : ''}; the log says: ${said.join(' / ') || 'nothing about the context'}`);
+    }
     install('install again', current);
     present('install again', current);
     // repair, spelt out as properties (every implementation understands this form) ...

@@ -1,6 +1,6 @@
 # Checks every push on machines of GitHub: the unit tests and the reproducible build on Linux,
 # Windows and macOS; the installer on real Windows (install, repair, upgrade, removal, a user
-# without administrator rights, Microsoft Defender); the program in Edge, Firefox and WebKit.
+# without administrator rights, Microsoft Defender); ClamAV; the program in Edge, Firefox and WebKit.
 # It needs no secrets and gets a read-only token. Each step writes what it found as an annotation
 # of the run. To stop these checks, delete this file.
 name: verify
@@ -43,6 +43,9 @@ jobs:
       - run: npm ci
       - name: Unit tests (they rebuild dist/ and compare it byte for byte)
         run: node tools/ci_step.mjs "Unit tests" "$UNIT_TESTS"
+      - name: ClamAV, a second anti-virus engine
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "ClamAV scan" "bash tools/clamav_check.sh"
 
   windows:
     name: ${{ matrix.os }} (installer, Defender, Edge)
