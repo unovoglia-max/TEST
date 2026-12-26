@@ -1,13 +1,14 @@
 // The glue between the form and the calculation: state -> case -> result -> view model.
 // (The DOM code itself is checked in a browser; these parts are plain functions.)
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { refIndex, secondary, plates, loadAllRefrigerants, rel } from './helpers.mjs';
 import { plateFromRecord } from '../js/core/geometry.js';
 import { defaultState, restoreState, getPath, setPath, plateStateFromRecord } from '../js/ui/state.js';
 import { buildCase, liquidFrom } from '../js/ui/case.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles, fewestPlates, SpecError } from '../js/core/design.js';
-import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs, angleTable, angleKey } from '../js/ui/results.js';
+import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs, angleTable, angleKey, VERDICTS } from '../js/ui/results.js';
 import { niceTicks, wholeTicks, valueAxis } from '../js/ui/charts.js';
 import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed, convertKept, CAPACITY_UNITS } from '../js/ui/units.js';
 
@@ -340,6 +341,35 @@ test('the table of an angle comparison: cells, marks and verdicts, written out',
   assert.ok(rating.rows.every((r) => r.cells.length === 4));
   // the key of a row is the angle as the page stores it
   assert.deepEqual([30, 47.5, 52.25, 65].map(angleKey), ['30', '47.5', '52.25', '65']);
+});
+
+test('the last column of a comparison keeps room for everything a row can say there', () => {
+  // the list the column is sized by has every label of the angle table, also for a limit it does not know
+  const row = (over) => ({ beta: 45, N: 20, found: true, feasible: true, margin: 0.1, area: 2, dpHot: 1e4, dpCold: 1e4, U: 2000, limiting: null, ...over });
+  const limits = ['thermal', 'pressure-drop', 'convergence', 'pinch', 'pressure', 'range', 'spec', 'something new'];
+  const said = new Set(['계산 중']);
+  for (const mode of ['design', 'rating']) {
+    for (const r of angleTable({ mode, beta: 45 }, [row({}), ...limits.map((limiting) => row({ found: false, limiting }))]).rows) said.add(r.verdict);
+    for (const r of angleTable({ mode, beta: 45 }, [row({})], 3).rows) said.add(r.verdict);
+  }
+  assert.ok(said.size >= 12, [...said].join(', '));
+  for (const label of said) assert.ok(VERDICTS.includes(label), `${label} is not in the list`);
+  assert.equal(new Set(VERDICTS).size, VERDICTS.length);
+  // no row writes a label of its own beside the list (both tables take theirs from it) ...
+  const source = readFileSync(new URL('../js/ui/results.js', import.meta.url), 'utf8');
+  const lines = source.split('\n').filter((l) => /^\s*verdict: /.test(l));
+  assert.equal(lines.length, 2);
+  for (const l of lines) assert.ok(!/'[^']*[가-힣][^']*'/.test(l), l.trim());
+  // ... the heading cell of the column carries the list, and the stylesheet lays it out unseen
+  assert.match(source, /lastElementChild\.dataset\.room = VERDICTS\.join\('\\n'\)/);
+  const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
+  const rule = css.slice(css.indexOf('table.data thead th[data-room]::after {')).split('}')[0];
+  for (const part of ['content: attr(data-room);', 'white-space: pre;', 'height: 0;', 'overflow: hidden;', 'visibility: hidden;', 'font-family: var(--font-body);', 'font-size: 11.5px;', 'font-weight: 600;', 'font-variant-numeric: tabular-nums;', 'padding: 0 8px;']) assert.ok(rule.includes(part), part);
+  // the box it is laid out in is that of a mark in a cell: the same font, size and figures, and padding plus border
+  assert.ok(css.slice(css.indexOf('\n\ntable.data td {')).split('}')[0].includes('font-variant-numeric: tabular-nums;'));
+  const tag = css.slice(css.indexOf('\n.tag {')).split('}')[0];
+  for (const part of ['padding: 0 7px;', 'border: 1px solid', 'font-family: var(--font-body);', 'font-size: 11.5px;']) assert.ok(tag.includes(part), part);
+  assert.ok(css.slice(css.indexOf('\n.tag.best {')).split('}')[0].includes('font-weight: 600;'));
 });
 
 test('an axis that counts plates has ticks at whole numbers only', () => {

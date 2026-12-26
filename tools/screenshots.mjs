@@ -90,7 +90,9 @@ try {
   ({ ctx, page } = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true }));
   await shot(page, '05-phone.png');
   await page.locator('#jump').click();
-  await page.waitForTimeout(600);
+  // the page scrolls to the results smoothly, in about 0.8 s: the picture is taken when it has arrived
+  await page.waitForFunction(() => Math.abs(document.getElementById('results').getBoundingClientRect().top) < 1, null, { timeout: 10000 });
+  await page.waitForTimeout(200);
   await shot(page, '06-phone-result.png');
   await ctx.close();
 

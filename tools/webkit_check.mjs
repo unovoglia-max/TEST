@@ -23,6 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
+import { VERDICTS } from '../js/ui/results.js';
 import { INSTALLED_HTML } from './build_standalone.mjs';
 import { expected, diffLines, headline, outcome, readAngleCard, angleProblems, rowInputChecks } from './page_lib.mjs';
 
@@ -248,6 +249,20 @@ for (const [i, s] of rec.steps.entries()) {
   }
   lines.push(`${s.label}: ${outcome(exp)}`);
 }
+// The last column of a comparison keeps the room of the widest thing a row can say there, so that a
+// table is as wide while its rows wait as when they are calculated. The page lays the words out
+// unseen in the heading cell; whether this engine does that as meant is measured at every step.
+{
+  const seen = rec.steps.flatMap((s) => (s.room ?? []).map((r) => ({ ...r, label: s.label })));
+  const wrong = seen.filter((r) => r.words !== VERDICTS.length || !(Math.abs(r.heading - r.marks) <= 0.1) || !(r.column >= r.marks - 0.1));
+  const off = Math.max(0, ...seen.map((r) => Math.abs(r.heading - r.marks)));
+  check(
+    'at every step the last column of each comparison keeps the room of the widest thing a row can say there',
+    seen.length >= 150 && wrong.length === 0,
+    `${seen.length} tables measured; ${wrong.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.words} words, heading alone ${r.heading}, marks alone ${r.marks}, column on the page ${r.column}`).join('\n')}`,
+  );
+  rec.room = `${seen.length} tables measured: the room kept is ${seen[0] ? Math.round(seen[0].heading * 100) / 100 : '?'} px, the widest mark needs ${seen[0] ? Math.round(seen[0].marks * 100) / 100 : '?'} px, largest difference ${Math.round(off * 1000) / 1000} px`;
+}
 // real keys and mouse buttons (a Playwright engine only)
 if (ENGINE !== 'webkitgtk') {
   check('the checks with real keys and mouse buttons ran', (rec.real ?? []).length === 16, String((rec.real ?? []).length));
@@ -256,6 +271,7 @@ if (ENGINE !== 'webkitgtk') {
 
 console.log(`${rec.engine} — ${rec.userAgent}`);
 console.log(`${rec.steps.length} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s (${rec.steps.length - refused} results, ${refused} refusals, ${angleCards} angle comparisons compared)`);
+console.log(`last column of the comparisons: ${rec.room}`);
 if (process.argv.includes('--verbose')) for (const l of lines) console.log('  ' + l);
 for (const f of failed.slice(0, 30)) console.log('  FAIL ' + f);
 console.log(`${checks} checks, ${failed.length} failed`);

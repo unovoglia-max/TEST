@@ -1168,6 +1168,31 @@ if (wanted('P')) {
     check('saved sheet: both charts', got.charts === 2, String(got.charts));
     check('saved sheet: rows are plain rows, and no line asks to press them', got.buttons === 0 && !got.hintLeft, `${got.buttons} / ${got.hintLeft}`);
     check('saved sheet: nothing is still being calculated', !got.busy);
+    // the page keeps, unseen, every word the last column of a comparison can say; a saved sheet holds only what its rows say
+    {
+      const words = ['계산 중', '가능', '최소 판 수', '최소 면적', '충족', '불가', '면적 부족', '압력강하 초과', '수렴 안 됨', '온도 조건 불가', '압력 범위 밖', '물성 범위 밖', '조건 불가'];
+      const count = (text, w) => text.split(w).length - 1;
+      const inSheet = await sheet.evaluate(() => ['#angle-table', '#compare-table'].map((id) => ({ markup: document.querySelector(id).outerHTML, text: document.querySelector(id).textContent })));
+      const more = words.filter((w) => inSheet.some((t) => count(t.markup, w) !== count(t.text, w)));
+      const onPage = await page.evaluate(() => [...document.querySelectorAll('#angle-table thead th[data-room], #compare-table thead th[data-room]')].map((th) => th.dataset.room.split('\n').length));
+      const kept = await sheet.evaluate(() => document.querySelectorAll('[data-room]').length);
+      check('saved sheet: its tables hold no word that a row does not show (the page keeps the words, unseen, for the width of the column)', more.length === 0 && kept === 0 && onPage.length === 2 && onPage.every((n) => n === words.length), `${more.join(', ')} / cells of the sheet that keep the words: ${kept} / on the page: ${onPage.join(' ')}`);
+    }
+    // the last column holds words: its heading starts where the marks of its rows start, on the page and in the sheet
+    {
+      const starts = (p) =>
+        p.evaluate(() =>
+          ['#angle-table', '#compare-table'].map((id) => {
+            const t = document.querySelector(id);
+            const last = (tr) => tr.cells[tr.cells.length - 1];
+            const words = document.createRange();
+            words.selectNodeContents(last(t.tHead.rows[0]).firstChild);
+            return Math.round((words.getBoundingClientRect().left - last(t.tBodies[0].rows[0]).querySelector('.tag').getBoundingClientRect().left) * 100) / 100;
+          }),
+        );
+      const off = [...(await starts(page)), ...(await starts(sheet))];
+      check('page and saved sheet: the heading of the last column of both comparisons starts where the marks of its rows start', off.length === 4 && off.every((d) => Math.abs(d) <= 1), off.join(' '));
+    }
     check('saved sheet: the condenser note on the condensation equation is kept', /Longo/.test(got.hint ?? ''), got.hint);
     await sheet.close();
     await ctx.close();
@@ -1474,6 +1499,96 @@ if (wanted('Q')) {
     check('the plate is applied with the plate count of the new result, not the one the row still showed', st.plate.id === 'G4-700' && String(st.N) === now?.numbers[0] && now.current && String(st.N) !== shown, `applied ${st.N}, row now ${now?.numbers[0]}, row then ${shown}`);
     await compare(page, 'after pressing a waiting plate row in a rating');
     await ctx.close();
+  }
+  // 6. a table is as wide while its rows wait as when they are calculated. A waiting row says
+  //    "계산 중" in its last cell, a calculated one something else, and the column must not follow
+  //    the words. Seen in a narrow window, where both tables are wider than their cards and so
+  //    exactly as wide as their contents make them.
+  {
+    const { ctx, page } = await open({ viewport: { width: 390, height: 844 } }, { init: slow });
+    for (const mode of ['design', 'rating']) {
+      if (mode === 'rating') {
+        await seg(page, 'mode-rating');
+        await settled(page);
+      }
+      await page.evaluate(() => {
+        const read = () =>
+          ['angle-table', 'compare-table'].map((id) => {
+            const t = document.getElementById(id);
+            return { table: id, width: t.getBoundingClientRect().width, room: t.parentElement.clientWidth };
+          });
+        const first = read();
+        const g = (window.__wide = { first, read, min: first.map((x) => x.width), max: first.map((x) => x.width), frames: 0, on: true });
+        const tick = () => {
+          if (!g.on) return;
+          read().forEach((x, i) => {
+            g.min[i] = Math.min(g.min[i], x.width);
+            g.max[i] = Math.max(g.max[i], x.width);
+          });
+          g.frames++;
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await again(page);
+      const busy = (await busyTable(page, 'angle-table')) && (await busyTable(page, 'compare-table'));
+      await settled(page);
+      const w = await page.evaluate(() => {
+        const g = window.__wide;
+        g.on = false;
+        return { first: g.first, last: g.read(), min: g.min, max: g.max, frames: g.frames };
+      });
+      const course = w.first.map((x, i) => `${x.table} ${x.width} px in a card of ${x.room} px, between ${w.min[i]} and ${w.max[i]} on the way, ${w.last[i].width} at last`).join('; ');
+      note(`좁은 창(390 px), ${mode === 'design' ? '설계' : '검토'}: 다시 계산하는 ${w.frames}프레임 동안 표 너비 변화 최대 ${Math.max(...w.min.map((m, i) => Math.round((w.max[i] - m) * 10) / 10))}px`);
+      check(`${mode}, narrow window: both tables are wider than their cards`, w.first.every((x) => x.width > x.room + 20), course);
+      check(`${mode}, narrow window: a table is as wide while its rows wait as when they are calculated`, busy && w.frames > 30 && w.min.every((m, i) => w.max[i] - m <= 0.1), `${w.frames} frames; ${course}`);
+    }
+    await ctx.close();
+  }
+
+  // 7. the same as it is seen where scrollbars take room (Windows): in a window where a table
+  //    just does not fit its card, the scrollbar under it must not go and come back while the
+  //    table is calculated anew, or the card shrinks and grows by the height of the scrollbar.
+  //    The window is made for the table: 4 px narrower than the table needs.
+  {
+    const BAR = 'html { overflow-y: scroll; } ::-webkit-scrollbar { width: 17px; height: 17px; } ::-webkit-scrollbar-thumb { background: #888; }';
+    const withBars = await chromium.launch({ ...launchOptions(), ignoreDefaultArgs: ['--hide-scrollbars'] });
+    // the page has its scrollbars from the start, as on a real machine (a style added to a page that
+    // is laid out already does not give every scrolling box its scrollbar in Chromium)
+    const init = { content: `(${slow.toString()})(); document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = ${JSON.stringify(BAR)}; document.head.append(s); });` };
+    const openBars = (width) => open({ viewport: { width, height: 900 }, bypassCSP: true }, { init, from: withBars });
+    const fit = (page, id) =>
+      page.evaluate((t) => {
+        const e = document.getElementById(t);
+        const w = e.parentElement;
+        return { table: e.getBoundingClientRect().width, room: w.clientWidth, bar: w.offsetHeight - w.clientHeight };
+      }, id);
+    const IDS = ['angle-table', 'compare-table'];
+    // what each table needs, and how much wider than a card the window is: with one column of cards, and with two
+    const narrow = await openBars(600);
+    const at600 = {};
+    for (const id of IDS) at600[id] = await fit(narrow.page, id);
+    await narrow.ctx.close();
+    const wide = await openBars(1300);
+    const at1300 = await fit(wide.page, 'angle-table');
+    await wide.ctx.close();
+    check('scrollbars that take room: at 600 px both tables are wider than their cards', IDS.every((id) => at600[id].table > at600[id].room + 8 && at600[id].bar >= 12), JSON.stringify(at600));
+    for (const id of IDS) {
+      let width = Math.round(at600[id].table + (600 - at600[id].room) - 4);
+      if (width > 980) width = Math.round(at600[id].table + (1300 - at1300.room) - 4);
+      const { ctx, page } = await openBars(width);
+      const before = await fit(page, id);
+      check(`${id}, scrollbars that take room: in a window of ${width} px the table just does not fit and has a scrollbar under it`, before.table - before.room > 0 && before.table - before.room <= 8 && before.bar >= 12, JSON.stringify(before));
+      await watch(page);
+      await again(page);
+      const busy = await busyTable(page, id);
+      await settled(page);
+      const move = await moved(page);
+      note(`스크롤바가 자리를 차지하는 창(${width} px, ${id === 'angle-table' ? '쉐브론 각 비교표' : '판형 비교표'}가 카드보다 ${Math.round((before.table - before.room) * 10) / 10}px 넓음): 다시 계산하는 ${move.frames}프레임 동안 처음과 끝 사이를 벗어난 폭 최대 ${move.beyond}px`);
+      check(`${id}, scrollbars that take room: no card shrinks and grows again while it is calculated anew`, busy && move.frames > 30 && move.beyond <= 2, `${move.frames} frames; ${move.course}`);
+      await ctx.close();
+    }
+    await withBars.close();
   }
   note('실제 키 입력(Enter·Space·누르고 있기·Tab), 마우스 단추를 누른 채 재계산, 연속 클릭, 포커스, 재계산·모드 전환 중 카드 위치, 계산 전 행 누르기, 검토 모드에서 대기 중인 판형 행');
 }

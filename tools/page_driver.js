@@ -53,6 +53,62 @@ window.__t = {
     el.value = value;
     el.dispatchEvent(new Event('input', { bubbles: true }));
   },
+  // The last column of a comparison keeps room for the widest thing a row can say there: its
+  // heading cell lists the words (data-room) and the stylesheet lays them out unseen. Measured in
+  // this engine itself, in two tables that are as wide as their contents and are taken away
+  // again at once: the heading alone, and each word alone as the mark of a row. Both must give
+  // the same column, and the column on the page must be at least as wide.
+  room: function () {
+    var out = [];
+    var ids = ['angle-table', 'compare-table'];
+    for (var i = 0; i < ids.length; i++) {
+      var table = document.getElementById(ids[i]);
+      if (!table || !table.tHead || !table.offsetParent) continue; // not on the page in this mode
+      var cells = table.tHead.rows[0].cells;
+      var th = cells[cells.length - 1];
+      var words = (th.getAttribute('data-room') || '').split('\n');
+      var box = document.createElement('div');
+      box.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden';
+      var make = function (part) {
+        var t = document.createElement('table');
+        t.className = 'data';
+        t.style.width = 'auto';
+        var section = document.createElement(part);
+        t.appendChild(section);
+        box.appendChild(t);
+        return section;
+      };
+      var row = function (section, last) {
+        var tr = document.createElement('tr');
+        tr.appendChild(document.createElement('th')); // the first cell of a row has other padding
+        tr.appendChild(last);
+        section.appendChild(tr);
+        return last;
+      };
+      var heading = row(make('thead'), th.cloneNode(true));
+      var body = make('tbody');
+      var mark = null;
+      for (var j = 0; j < words.length; j++) {
+        mark = document.createElement('td');
+        mark.className = 'text';
+        var tag = document.createElement('span');
+        tag.className = 'tag best';
+        tag.textContent = words[j];
+        mark.appendChild(tag);
+        row(body, mark).parentNode.className = 'clickable';
+      }
+      document.body.appendChild(box);
+      out.push({
+        table: ids[i],
+        words: words.length,
+        heading: heading.getBoundingClientRect().width,
+        marks: mark ? mark.getBoundingClientRect().width : 0,
+        column: th.getBoundingClientRect().width
+      });
+      document.body.removeChild(box);
+    }
+    return out;
+  },
   snapshot: function () {
     var q = this.q;
     var copied = null;
@@ -72,6 +128,7 @@ window.__t = {
       status: q('#status-text').textContent,
       angle: this.angle ? this.angle() : null,
       focus: this.focus(),
+      room: this.room(),
       bad: bad ? bad[0] : null,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       // where the page is scrolled to, and how long it is

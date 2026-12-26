@@ -615,6 +615,19 @@ export function scanPending(root) {
 // The row is an ordinary table row, so that its cells are read with their column headings. What
 // can be operated is a button in its first cell; a click anywhere in the row does the same.
 
+// what the last cell of a row says: why the row does not meet the case, or else one of these
+const LIMIT = { thermal: '면적 부족', 'pressure-drop': '압력강하 초과', convergence: '수렴 안 됨', pinch: '온도 조건 불가', pressure: '압력 범위 밖', range: '물성 범위 밖', spec: '조건 불가' };
+const VERDICT = { possible: '가능', fewestPlates: '최소 판 수', smallestArea: '최소 면적', met: '충족', none: '불가' };
+
+/**
+ * Everything the last cell of a comparison row can say. The column keeps room for the widest of
+ * them (the stylesheet lays them out, unseen, in its heading cell), so that a table is as wide
+ * while its rows wait ("계산 중") as when they are calculated. Otherwise, in a window where the
+ * table just fits its card, a horizontal scrollbar comes and goes at every calculation, and where
+ * scrollbars take room the card grows and shrinks with it.
+ */
+export const VERDICTS = [PENDING, ...Object.values(VERDICT), ...Object.values(LIMIT)];
+
 const setText = (node, text) => {
   if (node.textContent !== text) node.textContent = text;
 };
@@ -698,6 +711,10 @@ function pickTable(table, head, items, currentKey) {
       th.scope = 'col';
       hr.append(th);
     }
+    // the last column holds words, and its heading stands over them as the headings of numbers
+    // stand over theirs; it keeps room for the widest thing a row can say there (see VERDICTS)
+    hr.lastElementChild.className = 'text';
+    hr.lastElementChild.dataset.room = VERDICTS.join('\n');
     const thead = el('thead');
     thead.append(hr);
     table.replaceChildren(thead, el('tbody'));
@@ -735,8 +752,6 @@ function endTable(table) {
   table.removeAttribute('aria-busy');
 }
 
-const LIMIT = { thermal: '면적 부족', 'pressure-drop': '압력강하 초과', convergence: '수렴 안 됨', pinch: '온도 조건 불가', pressure: '압력 범위 밖', range: '물성 범위 밖', spec: '조건 불가' };
-
 const COMPARE_FAILED = '판형 비교를 끝까지 계산하지 못했습니다. 아래 표에는 계산된 판형만 있습니다.';
 
 /**
@@ -762,7 +777,7 @@ export function renderCompare(root, rows, best, currentId, ids, onPick, failed =
         row: r && {
           dim: !r.found,
           cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1000, 1), fx(r.dpCold / 1000, 1), fx(r.U, 0)] : Array(6).fill('–'),
-          verdict: r.found ? (best && r === best ? '최소 면적' : '가능') : (LIMIT[r.limiting] ?? '불가'),
+          verdict: r.found ? (best && r === best ? VERDICT.smallestArea : VERDICT.possible) : (LIMIT[r.limiting] ?? VERDICT.none),
           best: !!(r.found && best && r === best),
         },
       };
@@ -970,7 +985,7 @@ export function angleTable(c, rows, pending = 0) {
         current: r.beta === c.beta,
         dim: !r.found,
         cells: design ? [...(r.feasible ? [String(r.N), fx(r.area, 2)] : ['–', '–']), ...values] : values,
-        verdict: r.found ? (!design ? '충족' : best.includes(r) ? '최소 판 수' : '가능') : (LIMIT[r.limiting] ?? '불가'),
+        verdict: r.found ? (!design ? VERDICT.met : best.includes(r) ? VERDICT.fewestPlates : VERDICT.possible) : (LIMIT[r.limiting] ?? VERDICT.none),
         best: best.includes(r),
       };
     }),

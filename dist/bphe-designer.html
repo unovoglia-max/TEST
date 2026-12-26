@@ -1202,6 +1202,34 @@ table.data tr.clickable td:empty::before {
   content: "\00a0";
 }
 
+/* the heading of a column of words starts where the words start */
+table.data thead th.text {
+  text-align: left;
+}
+
+/*
+ * The last column of a comparison says "계산 중" while a row waits and something else when it is
+ * calculated. Its heading cell lists everything the column can say (data-room, one to a line),
+ * and this lays the list out unseen, in the box of a mark: the column is then as wide as its
+ * widest label at all times. Without it a table is narrower while it waits, and in a window
+ * where it just fits its card the horizontal scrollbar comes and goes at every calculation.
+ * The text is set exactly as that of a mark in a cell (.tag.best in td.text), tabular figures
+ * included: they come to a mark from its cell, and in some fonts they change the width of a space.
+ */
+table.data thead th[data-room]::after {
+  content: attr(data-room);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: pre;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+}
+
 .share {
   display: inline-block;
   width: 56px;
@@ -5357,6 +5385,9 @@ table.data.plain th {
     chartPending(root.querySelector("#scan-dp"), PENDING);
     if (!root.querySelector("#scan-dp svg")) clearLegend(root.querySelector("#scan-dp-legend"), true);
   }
+  var LIMIT = { thermal: "면적 부족", "pressure-drop": "압력강하 초과", convergence: "수렴 안 됨", pinch: "온도 조건 불가", pressure: "압력 범위 밖", range: "물성 범위 밖", spec: "조건 불가" };
+  var VERDICT = { possible: "가능", fewestPlates: "최소 판 수", smallestArea: "최소 면적", met: "충족", none: "불가" };
+  var VERDICTS = [PENDING, ...Object.values(VERDICT), ...Object.values(LIMIT)];
   var setText = (node, text) => {
     if (node.textContent !== text) node.textContent = text;
   };
@@ -5422,6 +5453,8 @@ table.data.plain th {
         th.scope = "col";
         hr.append(th);
       }
+      hr.lastElementChild.className = "text";
+      hr.lastElementChild.dataset.room = VERDICTS.join("\n");
       const thead = el("thead");
       thead.append(hr);
       table.replaceChildren(thead, el("tbody"));
@@ -5456,7 +5489,6 @@ table.data.plain th {
     for (const tr of table.querySelectorAll("tr.stale")) tr.remove();
     table.removeAttribute("aria-busy");
   }
-  var LIMIT = { thermal: "면적 부족", "pressure-drop": "압력강하 초과", convergence: "수렴 안 됨", pinch: "온도 조건 불가", pressure: "압력 범위 밖", range: "물성 범위 밖", spec: "조건 불가" };
   var COMPARE_FAILED = "판형 비교를 끝까지 계산하지 못했습니다. 아래 표에는 계산된 판형만 있습니다.";
   function renderCompare(root, rows, best, currentId, ids, onPick, failed = false) {
     const note = root.querySelector("#compare-note");
@@ -5476,7 +5508,7 @@ table.data.plain th {
           row: r && {
             dim: !r.found,
             cells: r.feasible ? [String(r.N), fx(r.area, 2), signed(r.margin * 100, 1), fx(r.dpHot / 1e3, 1), fx(r.dpCold / 1e3, 1), fx(r.U, 0)] : Array(6).fill("–"),
-            verdict: r.found ? best && r === best ? "최소 면적" : "가능" : LIMIT[r.limiting] ?? "불가",
+            verdict: r.found ? best && r === best ? VERDICT.smallestArea : VERDICT.possible : LIMIT[r.limiting] ?? VERDICT.none,
             best: !!(r.found && best && r === best)
           }
         };
@@ -5636,7 +5668,7 @@ table.data.plain th {
           current: r.beta === c.beta,
           dim: !r.found,
           cells: design ? [...r.feasible ? [String(r.N), fx(r.area, 2)] : ["–", "–"], ...values] : values,
-          verdict: r.found ? !design ? "충족" : best.includes(r) ? "최소 판 수" : "가능" : LIMIT[r.limiting] ?? "불가",
+          verdict: r.found ? !design ? VERDICT.met : best.includes(r) ? VERDICT.fewestPlates : VERDICT.possible : LIMIT[r.limiting] ?? VERDICT.none,
           best: best.includes(r)
         };
       })
@@ -6115,6 +6147,7 @@ table.data.plain th {
       n.classList.remove("clickable");
       n.removeAttribute("data-key");
     });
+    clone.querySelectorAll("[data-room]").forEach((n) => n.removeAttribute("data-room"));
     const date = ((_a3 = last == null ? void 0 : last.vm.title.find(([k]) => k === "계산일")) == null ? void 0 : _a3[1]) ?? "";
     const css = collectCss().replace(/<\/style/gi, "<\\/style");
     return `<!DOCTYPE html>
