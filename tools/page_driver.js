@@ -74,6 +74,9 @@ window.__t = {
       focus: this.focus(),
       bad: bad ? bad[0] : null,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      // where the page is scrolled to, and how long it is
+      y: Math.round(window.scrollY),
+      height: document.documentElement.scrollHeight,
       errors: window.__errors.splice(0)
     });
   }

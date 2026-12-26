@@ -756,11 +756,28 @@ details.sub > .hint,
 
 /* ── stat tiles ──────────────────────────────────────────── */
 
-.results {
-  container-type: inline-size;
-}
+/*
+ * Narrow results column.
+ *
+ * The results column is narrow in a narrow window, and again in a window that is just wide enough
+ * for the inputs beside it (from 981px, see .layout). Its width follows from the width of the
+ * window: the window less 32px while there is one column, less 468px beside the inputs. So the
+ * rules for a narrow column are written with window widths, in pairs: one for the single column,
+ * one for the column beside the inputs (only on the page that has inputs: a saved sheet has one
+ * column at every width, and so has a printed page). Each width is 18px more than the arithmetic
+ * says, because a window with a scrollbar of its own gives up to 17px of its width to it.
+ *
+ *   column up to 640px:  window up to 672px (690), or 981px to 1108px (1126)
+ *   column up to 560px:  window up to 592px (610), or 981px to 1028px (1046)
+ *
+ * Up to v1.1.0 these were container queries on .results. They are not any more, for a reason
+ * that was measured: with the column as a query container, WebKit (the engine of Safari) lays
+ * the page out in the middle of every redraw of a result, at a moment when the new tiles, tables
+ * and chart are not in its layout yet. The page is some 1600px shorter in that layout, and a
+ * reader further down than that was thrown back up the page by every recalculation.
+ */
 
-/* always eight tiles: four across, two across when the results column is narrow */
+/* always eight tiles: four across, two across when the results column is narrow (up to 640px) */
 .tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -771,17 +788,15 @@ details.sub > .hint,
   overflow: hidden;
 }
 
-@container (max-width: 640px) {
+@media (max-width: 690px) {
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@supports not (container-type: inline-size) {
-  @media (max-width: 720px) {
-    .tiles {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+@media screen and (min-width: 981px) and (max-width: 1126px) {
+  .inputs ~ .results .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -985,7 +1000,8 @@ table.data.plain td {
   white-space: nowrap;
 }
 
-@container (max-width: 560px) {
+/* results column up to 560px (see "Narrow results column" above): in one column … */
+@media (max-width: 610px) {
   #stream-table .unit-col {
     display: none;
   }
@@ -1007,27 +1023,25 @@ table.data.plain td {
   }
 }
 
-/* the same for browsers without container queries (before 2022-23), by window width */
-@supports not (container-type: inline-size) {
-  @media (max-width: 600px) {
-    #stream-table .unit-col {
-      display: none;
-    }
+/* … and beside the inputs */
+@media screen and (min-width: 981px) and (max-width: 1046px) {
+  .inputs ~ .results #stream-table .unit-col {
+    display: none;
+  }
 
-    #stream-table th small.u {
-      display: inline;
-    }
+  .inputs ~ .results #stream-table th small.u {
+    display: inline;
+  }
 
-    #stream-table th,
-    #stream-table td {
-      padding-left: 6px;
-      padding-right: 0;
-    }
+  .inputs ~ .results #stream-table th,
+  .inputs ~ .results #stream-table td {
+    padding-left: 6px;
+    padding-right: 0;
+  }
 
-    #stream-table th,
-    #stream-table td.text {
-      white-space: normal;
-    }
+  .inputs ~ .results #stream-table th,
+  .inputs ~ .results #stream-table td.text {
+    white-space: normal;
   }
 }
 
@@ -1445,17 +1459,16 @@ table.data.plain th {
   padding-right: 14px;
 }
 
-@container (max-width: 560px) {
+/* results column up to 560px (see "Narrow results column"): in one column, and beside the inputs */
+@media (max-width: 610px) {
   .prose table.data.plain td:first-child {
     white-space: normal;
   }
 }
 
-@supports not (container-type: inline-size) {
-  @media (max-width: 600px) {
-    .prose table.data.plain td:first-child {
-      white-space: normal;
-    }
+@media screen and (min-width: 981px) and (max-width: 1046px) {
+  .inputs ~ .results .prose table.data.plain td:first-child {
+    white-space: normal;
   }
 }
 

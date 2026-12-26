@@ -84,6 +84,21 @@ step('huge duty', `t.fill('f-cases-evaporator-Q', '1e12')`);
 step('temperature cross', `t.fill('f-cases-evaporator-Q', '50'); t.fill('f-cases-evaporator-ref-Tsat', '9')`);
 step('water below freezing', `t.fill('f-cases-evaporator-ref-Tsat', '-8'); t.fill('f-cases-evaporator-liq-Tout', '-2')`);
 step('example values again', `t.fill('f-cases-evaporator-ref-Tsat', '2'); t.fill('f-cases-evaporator-liq-Tout', '7')`);
+// A recalculation leaves the page where the reader has scrolled it to. The same inputs once more
+// change nothing on the page, so the scroll position must be the same afterwards, at the end of
+// the page and with the angle comparison on screen. (Up to v1.1.0 the results column was a query
+// container, and WebKit threw a reader this far down back up the page at every recalculation.)
+const stays = [];
+const again = `t.fill('f-margin', document.getElementById('f-margin').value)`;
+const stayStep = (label, scroll) => {
+  step(label, scroll);
+  step(`${label}: the same inputs once more`, again);
+  stays.push(`${label}: the same inputs once more`);
+};
+stayStep('scrolled to the end of the page', `window.scrollTo(0, document.documentElement.scrollHeight)`);
+stayStep('scrolled to the angle comparison', `window.scrollTo(0, Math.round(window.scrollY + t.q('#angle-table').getBoundingClientRect().top - 200))`);
+stayStep('scrolled to the plate comparison', `window.scrollTo(0, Math.round(window.scrollY + t.q('#compare-table').getBoundingClientRect().top - 600))`);
+step('back at the top of the page', `window.scrollTo(0, 0)`);
 
 // ── run the engine ───────────────────────────────────────────
 const work = mkdtempSync(join(tmpdir(), 'bphe-webkit-'));
@@ -194,7 +209,12 @@ check('the driver ran every step', rec.steps.length === steps.length && !rec.dri
 const lines = [];
 let refused = 0;
 let angleCards = 0;
-for (const s of rec.steps) {
+for (const [i, s] of rec.steps.entries()) {
+  if (stays.includes(s.label)) {
+    const before = rec.steps[i - 1];
+    check(`${s.label}: the page was scrolled down`, before.y > 600, `${before.y} of ${before.height}`);
+    check(`${s.label}: the page stays where it was scrolled to`, Math.abs(s.y - before.y) <= 1 && s.height === before.height, `scrolled to ${before.y} of ${before.height} before, ${s.y} of ${s.height} after`);
+  }
   check(`${s.label}: no script error`, (s.errors ?? []).length === 0, (s.errors ?? []).join('\n'));
   check(`${s.label}: no broken text`, !s.bad, s.bad);
   check(`${s.label}: no horizontal scrolling`, s.overflow <= 1, s.overflow);

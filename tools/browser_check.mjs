@@ -75,8 +75,8 @@ const wanted = (id) => !ONLY.length || ONLY.includes(id);
 const browser = await chromium.launch(launchOptions());
 
 /** A fresh browser profile with the page opened. Everything the page does wrong is recorded. */
-async function open(opts = {}, { url = URL, wait = true, init = null, offline = true } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', acceptDownloads: true, ...opts });
+async function open(opts = {}, { url = URL, wait = true, init = null, offline = true, from = browser } = {}) {
+  const ctx = await from.newContext({ viewport: { width: 1440, height: 900 }, locale: 'ko-KR', acceptDownloads: true, ...opts });
   if (offline) await ctx.setOffline(true);
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   if (init) await ctx.addInitScript(init);
@@ -1241,7 +1241,7 @@ if (wanted('Q')) {
         return o;
       };
       const first = read();
-      const g = (window.__geo = { min: { ...first }, max: { ...first }, frames: 0, on: true });
+      const g = (window.__geo = { first, read, min: { ...first }, max: { ...first }, frames: 0, on: true });
       const tick = () => {
         if (!g.on) return;
         const now = read();
@@ -1254,12 +1254,29 @@ if (wanted('Q')) {
       };
       requestAnimationFrame(tick);
     });
+  // What the watch saw. `most` is the widest range any of the measures went through. A page that is
+  // different afterwards (other columns, another chart) may end with other heights than it began
+  // with, so `beyond` says how far a measure left the range between its first and its last value:
+  // that is a card that shrinks and grows again, or the other way round, on the way.
   const moved = (page) =>
     page.evaluate(() => {
       const g = window.__geo;
       g.on = false;
-      const spans = Object.keys(g.min).map((k) => [k, Math.round((g.max[k] - g.min[k]) * 10) / 10]);
-      return { frames: g.frames, most: Math.max(...spans.map((x) => x[1])), spans: spans.filter((x) => x[1] > 0.5).map((x) => x.join(' ')).join(', ') };
+      const last = g.read();
+      const r1 = (x) => Math.round(x * 10) / 10;
+      const keys = Object.keys(g.min);
+      const spans = keys.map((k) => [k, r1(g.max[k] - g.min[k])]);
+      const beyond = keys.map((k) => [k, r1(Math.max(0, Math.min(g.first[k], last[k]) - g.min[k], g.max[k] - Math.max(g.first[k], last[k])))]);
+      return {
+        frames: g.frames,
+        most: Math.max(...spans.map((x) => x[1])),
+        spans: spans.filter((x) => x[1] > 0.5).map((x) => x.join(' ')).join(', '),
+        beyond: Math.max(...beyond.map((x) => x[1])),
+        course: keys
+          .filter((k) => g.max[k] - g.min[k] > 0.5)
+          .map((k) => `${k} ${r1(g.first[k])} at first, ${r1(last[k])} at last, between ${r1(g.min[k])} and ${r1(g.max[k])} on the way`)
+          .join('; '),
+      };
     });
   const tables = (page) =>
     page.evaluate(() => {
@@ -1351,8 +1368,15 @@ if (wanted('Q')) {
       if (mode === 'rating') await shot(page.locator('#angle-card'), 'Q-angle-other-mode.png');
       await settled(page);
       const move = await moved(page);
-      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환 뒤 계산이 끝날 때까지 ${move.frames}프레임: 카드 위치·높이 변화 최대 ${move.most}px (${move.spans || '없음'})`);
-      check(`${mode}: until it is finished the cards move by no more than a few pixels`, move.frames > 30 && move.most <= 8, `${move.frames} frames; ${move.spans}`);
+      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환 뒤 계산이 끝날 때까지 ${move.frames}프레임: 카드 위치·높이 변화 최대 ${move.most}px, 처음과 끝 사이를 벗어난 폭 최대 ${move.beyond}px (${move.course || '변화 없음'})`);
+      // The other mode has other columns and another chart, so the card may end a little taller or
+      // shorter than it began (how much depends on the fonts of the machine). What must not
+      // happen is that it shrinks and grows again on the way.
+      check(`${mode}: until it is finished no card shrinks and grows again`, move.frames > 30 && move.beyond <= 2, `${move.frames} frames; ${move.course}`);
+      check(`${mode}: the cards end within a line or two of where they began`, move.most <= 40, `${move.frames} frames; ${move.course}`);
+      // the room kept for what was taken away for the time of the calculation (finding, charts, legend) is given back
+      const held = await page.evaluate(() => [...document.querySelectorAll('#angle-note, #angle-card .chart, #angle-card figcaption, #scan-card .chart, #scan-card figcaption')].filter((e) => e.style.minHeight).map((e) => `${e.id || e.tagName.toLowerCase()} ${e.style.minHeight}`));
+      check(`${mode}: when it is finished nothing is held at a height any more`, held.length === 0, held.join(', '));
       await compare(page, `after switching to ${mode}`);
       const res = await anglesVersusSources(page);
       check(`${mode}: the angle card equals the sources`, res.problems.length === 0, res.problems.join('\n'));
@@ -1639,6 +1663,103 @@ if (wanted('R')) {
   check('the page from the sources asked for nothing outside its own files but its web fonts', elsewhere.length === 0, elsewhere.join('\n'));
   note(`소스 그대로의 페이지는 웹 글꼴 스타일시트를 ${fontRequests}회 요청함(이 점검에서는 차단). 배포용 단일 파일에는 이 링크가 없음(A 구간에서 확인)`);
   note('소스 4곳(계산·판 수 스캔·각 비교·판형 비교)에 오류를 심어 실행: 중단된 비교는 계산된 행만 남기고 그 사실을 알리며, 다음 계산에서 모두 되돌아옴');
+}
+
+// ═════════════════════════════════════════════════════════════
+if (wanted('S')) {
+  begin('S', '좁은 결과 칸: 창 너비로 쓴 규칙이 결과 칸의 실제 너비와 맞는가 (타일 4열↔2열, 유체 표의 단위 칸), 창에 스크롤바가 있을 때도');
+  // The rules for a narrow results column are written with window widths (see "Narrow results
+  // column" in css/app.css), because a container query on the column makes WebKit throw the
+  // reader up the page at every recalculation. Here the page and a saved sheet are laid out at
+  // many widths, on both sides of every limit, with and without a scrollbar that takes room, and
+  // what the rules did is compared with the width the column really has.
+  const WIDTHS = [320, 360, 414, 480, 560, 592, 600, 610, 611, 640, 672, 680, 690, 691, 700, 720, 768, 900, 980, 981, 1000, 1024, 1028, 1040, 1046, 1047, 1060, 1100, 1108, 1120, 1126, 1127, 1140, 1200, 1280, 1440, 1920];
+  const SLACK = 18; // the rules are written this much wider than the arithmetic says
+  // A headless browser is started without scrollbars. For the second round one is started that has
+  // them, and the page is given a scrollbar of 17 px, the widest that is usual (Windows).
+  const BAR = 'html { overflow-y: scroll; } ::-webkit-scrollbar { width: 17px; height: 17px; } ::-webkit-scrollbar-thumb { background: #888; }';
+  const withBars = await chromium.launch({ ...launchOptions(), ignoreDefaultArgs: ['--hide-scrollbars'] });
+  const facts = (page) =>
+    page.evaluate(() => {
+      const tiles = document.querySelector('#tiles');
+      const tops = [...tiles.children].map((t) => Math.round(t.getBoundingClientRect().top));
+      const first = document.querySelector('.prose table.data.plain td:first-child');
+      return {
+        column: document.querySelector('.results').getBoundingClientRect().width,
+        bar: window.innerWidth - document.documentElement.clientWidth,
+        tiles: tiles.children.length,
+        across: tops.filter((t) => t === tops[0]).length,
+        clipped: [...tiles.querySelectorAll('.tile')].filter((t) => t.scrollWidth > t.clientWidth + 1).map((t) => t.textContent.trim().slice(0, 30)),
+        unitColumn: getComputedStyle(document.querySelector('#stream-table td.unit-col')).display !== 'none',
+        unitBesideLabel: getComputedStyle(document.querySelector('#stream-table th small.u')).display !== 'none',
+        proseWraps: first ? getComputedStyle(first).whiteSpace === 'normal' : null,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      };
+    });
+  /** Lays `page` out at every width and returns what was wrong, and a line about what was seen. */
+  const walk = async (page, widths) => {
+    const wrong = [];
+    const seen = { two: [], four: [], compact: [], bar: new Set(), slack: 0 };
+    for (const w of widths) {
+      await page.setViewportSize({ width: w, height: 900 });
+      await page.waitForTimeout(120);
+      const f = await facts(page);
+      const at = `${w} px window, column ${f.column.toFixed(0)} px`;
+      seen.bar.add(f.bar);
+      if (f.tiles !== 8) wrong.push(`${at}: ${f.tiles} tiles`);
+      if (f.across !== 2 && f.across !== 4) wrong.push(`${at}: ${f.across} tiles across`);
+      if (f.column <= 640 && f.across !== 2) wrong.push(`${at}: ${f.across} tiles across in a narrow column`);
+      if (f.column > 640 + SLACK && f.across !== 4) wrong.push(`${at}: ${f.across} tiles across in a wide column`);
+      if (f.clipped.length) wrong.push(`${at}: clipped tiles: ${f.clipped.join(' | ')}`);
+      if (f.unitColumn === f.unitBesideLabel) wrong.push(`${at}: the unit is ${f.unitColumn ? 'in its column and beside the label' : 'nowhere'}`);
+      if (f.column <= 560 && f.unitColumn) wrong.push(`${at}: the unit column is shown in a narrow column`);
+      if (f.column > 560 + SLACK && !f.unitColumn) wrong.push(`${at}: the unit column is hidden in a wide column`);
+      if (f.proseWraps === null) wrong.push(`${at}: no table in the explanation`);
+      else if (f.column <= 560 && !f.proseWraps) wrong.push(`${at}: the first column of the explanation table does not wrap in a narrow column`);
+      else if (f.column > 560 + SLACK && f.proseWraps) wrong.push(`${at}: the first column of the explanation table wraps in a wide column`);
+      if (f.overflow > 1) wrong.push(`${at}: the page is ${f.overflow} px wider than the window`);
+      (f.across === 2 ? seen.two : seen.four).push(w);
+      if (!f.unitColumn) seen.compact.push(w);
+    }
+    return { wrong, seen };
+  };
+  const ranges = (list) => {
+    const out = [];
+    for (const w of list) {
+      const last = out[out.length - 1];
+      if (last && WIDTHS.indexOf(w) === WIDTHS.indexOf(last[1]) + 1) last[1] = w;
+      else out.push([w, w]);
+    }
+    return out.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(', ') || '없음';
+  };
+  let savedPath = null;
+  for (const bar of [false, true]) {
+    const label = bar ? 'with a 17 px scrollbar' : 'without a scrollbar that takes room';
+    const from = bar ? withBars : browser;
+    const { ctx, page } = await open({ bypassCSP: true }, { from });
+    if (bar) await page.addStyleTag({ content: BAR });
+    const { wrong, seen } = await walk(page, WIDTHS);
+    check(`page, ${label}: the scrollbar is what the check says`, bar ? [...seen.bar].every((b) => b >= 12 && b <= SLACK) : [...seen.bar].every((b) => b === 0), [...seen.bar].join(' '));
+    check(`page, ${label}: tiles, units and the explanation table follow the width of the column at ${WIDTHS.length} widths`, wrong.length === 0, wrong.slice(0, 8).join('\n'));
+    check(`page, ${label}: both arrangements were seen, in one column and beside the inputs`, seen.two.some((w) => w <= 980) && seen.two.some((w) => w > 980) && seen.four.some((w) => w <= 980) && seen.four.some((w) => w > 980) && seen.compact.some((w) => w > 980) && seen.compact.some((w) => w <= 980), JSON.stringify(seen));
+    note(`스크롤바 ${[...seen.bar].join('/')}px: 타일 2열인 창 너비 ${ranges(seen.two)}; 유체 표가 좁은 모양인 창 너비 ${ranges(seen.compact)} (점검한 너비 ${WIDTHS.length}개)`);
+    if (!savedPath) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 10000 }), page.click('#btn-save')]);
+      savedPath = join(folder, '너비 점검용 계산서.html');
+      await dl.saveAs(savedPath);
+    }
+    await ctx.close();
+    // a saved sheet has one column at every width: the rules for the column beside the inputs must not touch it
+    const rep = await open({ bypassCSP: true, viewport: { width: 1000, height: 900 } }, { url: pathToFileURL(savedPath).href, wait: false, from });
+    if (bar) await rep.page.addStyleTag({ content: BAR });
+    await rep.page.waitForTimeout(200);
+    const sheet = await walk(rep.page, WIDTHS);
+    check(`saved sheet, ${label}: tiles, units and the explanation table follow the width of the column`, sheet.wrong.length === 0, sheet.wrong.slice(0, 8).join('\n'));
+    check(`saved sheet, ${label}: four tiles across wherever the window is wider than 700 px`, sheet.seen.two.every((w) => w <= 700), JSON.stringify(sheet.seen.two));
+    await rep.ctx.close();
+  }
+  await withBars.close();
 }
 
 if (section) section.t1 ??= Date.now();

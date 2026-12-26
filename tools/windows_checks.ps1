@@ -121,9 +121,10 @@ function Test-StandardUser {
     Copy-Item -LiteralPath $Msi -Destination $package
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secure)
     $msiexec = Join-Path $env:SystemRoot 'System32\msiexec.exe'
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $runAs = {
-      param([string]$arguments)
-      $p = Start-Process -FilePath $msiexec -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $work -PassThru
+      param([string]$file, [string]$arguments)
+      $p = Start-Process -FilePath $file -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $work -PassThru
       $null = $p.Handle
       if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { }; return 'did not end within five minutes' }
       return $p.ExitCode
@@ -141,14 +142,17 @@ function Test-StandardUser {
     }
 
     $installLog = Join-Path $work 'install.log'
-    $code = & $runAs "/i `"$package`" /qn /norestart /l*v `"$installLog`""
+    $code = & $runAs $msiexec "/i `"$package`" /qn /norestart /l*v `"$installLog`""
     $profilePath = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction SilentlyContinue).ProfileImagePath
     $logLines = @()
     if (Test-Path $installLog) { $logLines = @(Get-Content $installLog | Where-Object { $_ -match 'privileges|MSI_LUA|ALLUSERS|elevat|Return value 3|Rejecting|polic|1625|forbidden' } | Select-Object -First 10) }
+    # without an installation, or without knowing where it went, there is nothing further to look at
     if ($code -ne 0) { Fail $title "msiexec /i as a standard user ended with $code.$policyNote`n$($logLines -join "`n")"; return }
     if (-not $profilePath) { Fail $title 'the profile of the test user was not found'; return }
     if ($Hangul -and $profilePath -notmatch '[^\x00-\x7f]') { Fail $title "the profile folder of the user has no letter outside ASCII ($profilePath): the check would say nothing about such paths"; return }
 
+    # From here on every finding is collected, and the removal is tried whatever was found before.
+    $problems = @()
     $folder = Join-Path $profilePath "AppData\Local\Programs\$folderName"
     $target = Join-Path $folder $program
     $links = @(
@@ -157,32 +161,82 @@ function Test-StandardUser {
     )
     $expected = @($target, (Join-Path $folder 'README.txt')) + $links
     $missing = @($expected | Where-Object { -not (Test-Path -LiteralPath $_) })
-    if ($missing.Count) { Fail $title "installed with exit code 0, but these are missing: $($missing -join '; ')"; return }
-    $same = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath (Join-Path $dist 'bphe-designer.html') -Algorithm SHA256).Hash
-    if (-not $same) { Fail $title 'the installed program is not the file of dist/'; return }
-    # the shortcuts, as the Windows shell reads them: they must lead to the program in that user's profile
-    $shell = New-Object -ComObject WScript.Shell
-    $wrong = @()
-    foreach ($path in $links) {
-      $s = $shell.CreateShortcut($path)
-      if ($s.TargetPath -ne $target) { $wrong += "$path points to '$($s.TargetPath)'" }
-      if ($s.Arguments) { $wrong += "$path has arguments" }
-      if ($s.WorkingDirectory.TrimEnd('\') -ne $folder) { $wrong += "$path starts in '$($s.WorkingDirectory)'" }
+    if ($missing.Count) { $problems += "installed with exit code 0, but these are missing: $($missing -join '; ')" }
+    elseif ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dist 'bphe-designer.html') -Algorithm SHA256).Hash) { $problems += 'the installed program is not the file of dist/' }
+
+    # The shortcuts, read by the Windows shell for the user they belong to. Another account cannot
+    # do that for them: asked from the account that runs this check, the shell answers with a path
+    # in that account's own profile. So a helper runs as the test user and writes down what it gets.
+    $resolver = Join-Path $work 'resolve.ps1'
+    $resolved = Join-Path $work 'links.json'
+    $helper = @'
+$ErrorActionPreference = 'Stop'
+$out = [ordered]@{ user = [Environment]::UserName; localAppData = $env:LOCALAPPDATA; links = @() }
+$shell = New-Object -ComObject Shell.Application
+foreach ($f in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
+  $e = [ordered]@{ folder = $f; found = $false; target = ''; arguments = ''; workingDirectory = ''; targetExists = $false; error = '' }
+  try {
+    $item = $shell.Namespace($f).ParseName('__NAME__.lnk')
+    if ($item) {
+      $link = $item.GetLink
+      $e.found = $true
+      $e.target = "$($link.Path)"
+      $e.arguments = "$($link.Arguments)"
+      $e.workingDirectory = "$($link.WorkingDirectory)"
+      if ($e.target) { $e.targetExists = Test-Path -LiteralPath $e.target }
     }
-    if ($wrong.Count) { Fail $title "the shortcuts do not lead to $target`: $($wrong -join '; ')"; return }
+  } catch { $e.error = $_.Exception.Message }
+  $out.links += $e
+}
+[IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
+'@
+    Set-Content -LiteralPath $resolver -Encoding ASCII -Value $helper.Replace('__NAME__', $folderName).Replace('__OUT__', $resolved)
+    $helperCode = & $runAs $powershell "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$resolver`""
+    $read = $null
+    if (Test-Path -LiteralPath $resolved) { try { $read = Get-Content -LiteralPath $resolved -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $readAs = ''
+    if (-not $read) { $problems += "the shortcuts could not be read as the test user (the helper ended with $helperCode)" }
+    else {
+      $readAs = "$($read.user)"
+      if ("$($read.localAppData)".TrimEnd('\') -ne (Join-Path $profilePath 'AppData\Local')) { $problems += "the helper ran with LOCALAPPDATA '$($read.localAppData)', which is not in the profile $profilePath" }
+      $seen = @($read.links)
+      if ($seen.Count -ne 2) { $problems += "the helper reported $($seen.Count) shortcut folders, not 2" }
+      foreach ($l in $seen) {
+        $path = Join-Path "$($l.folder)" "$folderName.lnk"
+        if ($links -notcontains $path) { $problems += "the shell names the folder '$($l.folder)' for the user, where this check did not look" }
+        if (-not $l.found) { $problems += "$path was not found by the shell of the user. $($l.error)"; continue }
+        if ("$($l.target)" -ne $target) { $problems += "$path leads to '$($l.target)', not to '$target'" }
+        if ("$($l.arguments)") { $problems += "$path has arguments: $($l.arguments)" }
+        if ("$($l.workingDirectory)".TrimEnd('\') -ne $folder) { $problems += "$path starts in '$($l.workingDirectory)'" }
+        if (-not $l.targetExists) { $problems += "$path leads to a file that the user does not find" }
+      }
+    }
+    # for the record: what the same files look like from the account that runs this check
+    $fromHere = @()
+    try {
+      $wsh = New-Object -ComObject WScript.Shell
+      foreach ($path in $links) { if (Test-Path -LiteralPath $path) { $fromHere += "'$($wsh.CreateShortcut($path).TargetPath)'" } }
+    } catch { }
+    $fromHereNote = ''
+    if ($fromHere.Count) { $fromHereNote = " (Read from the account that ran the check instead, the same two files gave $(($fromHere | Select-Object -Unique) -join ' and '); that reading is not what their owner gets and was not judged.)" }
+
     $forUser = & $recorded $sid
     $forMachine = & $recorded 'S-1-5-18'
-    if ($forMachine -or -not $forUser) { Fail $title "Windows Installer keeps the product for the machine: $forMachine, for the user: $forUser (expected: not for the machine, for the user)"; return }
+    if ($forMachine -or -not $forUser) { $problems += "Windows Installer keeps the product for the machine: $forMachine, for the user: $forUser (expected: not for the machine, for the user)" }
 
     $removeLog = Join-Path $work 'remove.log'
-    $code = & $runAs "/x `"$package`" /qn /norestart /l*v `"$removeLog`""
-    if ($code -ne 0) { Fail $title "msiexec /x as a standard user ended with $code"; return }
-    $left = @($expected | Where-Object { Test-Path -LiteralPath $_ })
-    if ($left.Count -or (Test-Path -LiteralPath $folder)) { Fail $title "after removal these are still there: $(($left + $folder) -join '; ')"; return }
-    if (& $recorded $sid) { Fail $title 'after removal Windows Installer still keeps the product for the user'; return }
+    $code = & $runAs $msiexec "/x `"$package`" /qn /norestart /l*v `"$removeLog`""
+    if ($code -ne 0) { $problems += "msiexec /x as a standard user ended with $code" }
+    else {
+      $left = @($expected | Where-Object { Test-Path -LiteralPath $_ })
+      if (Test-Path -LiteralPath $folder) { $left += $folder }
+      if ($left.Count) { $problems += "after removal these are still there: $($left -join '; ')" }
+      if (& $recorded $sid) { $problems += 'after removal Windows Installer still keeps the product for the user' }
+    }
+    if ($problems.Count) { Fail $title "$($problems -join "`n")`n$policyNote$fromHereNote"; return }
     $where = 'a profile folder with a plain name'
     if ($Hangul) { $where = "a profile folder whose name has $(@($profilePath.ToCharArray() | Where-Object { [int]$_ -gt 127 }).Count) Korean letters" }
-    Note $title "A new local user who is not an administrator ($where) installed the package without a prompt (exit code 0): the program (same bytes as dist/), the read-me and both shortcuts were in that user's profile, the shortcuts, read by the Windows shell, led to the program there, and Windows Installer kept the product for that user and not for the machine; removal as the same user (exit code 0) left nothing.$policyNote"
+    Note $title "A new local user who is not an administrator ($where) installed the package without a prompt (exit code 0): the program (same bytes as dist/), the read-me and both shortcuts were in that user's profile; the Windows shell, asked as that user (it answered for '$readAs'), resolved both shortcuts to the program there, with no arguments, starting in its folder; Windows Installer kept the product for that user and not for the machine; removal as the same user (exit code 0) left nothing.$policyNote$fromHereNote"
   } finally {
     try { if ($sid) { Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -ErrorAction SilentlyContinue | Remove-CimInstance -ErrorAction SilentlyContinue } } catch { }
     try { Remove-LocalUser -Name $name -ErrorAction SilentlyContinue } catch { }

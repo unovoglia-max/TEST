@@ -1,7 +1,7 @@
 {
   "name": "bphe-designer",
   "version": "1.2.0",
-  "releaseDate": "2026-12-25",
+  "releaseDate": "2026-12-26",
   "description": "브레이징 판형 열교환기(BPHE) 열설계 프로그램 - 단상/증발기/응축기 설계·검토·성능 계산",
   "type": "module",
   "private": true,

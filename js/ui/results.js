@@ -561,24 +561,45 @@ export function scanSpecs(c, out, points) {
 export function renderScan(root, c, out, points) {
   const spec = scanSpecs(c, out, points);
   lineChart(root.querySelector('#scan-margin'), spec.margin);
-  lineChart(root.querySelector('#scan-dp'), { ...spec.dp, legendHost: root.querySelector('#scan-dp-legend') });
+  const legend = root.querySelector('#scan-dp-legend');
+  lineChart(root.querySelector('#scan-dp'), { ...spec.dp, legendHost: legend });
+  releaseLegend(legend);
 }
 
 /** What a card says while its numbers are being calculated. */
 const PENDING = '계산 중';
 
+// The second chart of a pair has its legend in its caption, and a caption with a legend is a few
+// pixels taller than one without (how many depends on the fonts of the machine).
+
+/**
+ * Takes the legend of a chart away. With keepRoom the caption keeps the height it has, for a
+ * chart that is about to be drawn again: the card must not shrink and grow again by that little.
+ */
+function clearLegend(legend, keepRoom = false) {
+  const caption = legend.parentElement;
+  const height = keepRoom ? caption.getBoundingClientRect().height : 0;
+  legend.replaceChildren();
+  caption.style.minHeight = height > 0 ? `${height}px` : '';
+}
+
+/** The legend is drawn again, or stays away for good: its caption takes its own height. */
+function releaseLegend(legend) {
+  legend.parentElement.style.minHeight = '';
+}
+
 /** A sentence in place of the two charts of the scan: it could not be calculated. */
 export function scanMessage(root, text) {
   chartMessage(root.querySelector('#scan-margin'), text);
   chartMessage(root.querySelector('#scan-dp'), text);
-  root.querySelector('#scan-dp-legend').replaceChildren();
+  clearLegend(root.querySelector('#scan-dp-legend'));
 }
 
 /** The scan is being calculated anew: the charts of the result before stay, greyed, until it is there. */
 export function scanPending(root) {
   chartPending(root.querySelector('#scan-margin'), PENDING);
   chartPending(root.querySelector('#scan-dp'), PENDING);
-  if (!root.querySelector('#scan-dp svg')) root.querySelector('#scan-dp-legend').replaceChildren();
+  if (!root.querySelector('#scan-dp svg')) clearLegend(root.querySelector('#scan-dp-legend'), true);
 }
 
 // ── comparison tables whose rows can be picked ───────────────
@@ -896,7 +917,7 @@ function angleMessage(root, text) {
   note.classList.remove('pending');
   chartMessage(root.querySelector('#angle-main'), text);
   chartMessage(root.querySelector('#angle-dp'), text);
-  root.querySelector('#angle-dp-legend').replaceChildren();
+  clearLegend(root.querySelector('#angle-dp-legend'));
 }
 
 /** The comparison is being calculated anew: the finding and the charts of the result before stay, greyed. */
@@ -904,7 +925,7 @@ function anglePending(root) {
   root.querySelector('#angle-note').classList.add('pending');
   chartPending(root.querySelector('#angle-main'), PENDING);
   chartPending(root.querySelector('#angle-dp'), PENDING);
-  if (!root.querySelector('#angle-dp svg')) root.querySelector('#angle-dp-legend').replaceChildren();
+  if (!root.querySelector('#angle-dp svg')) clearLegend(root.querySelector('#angle-dp-legend'), true);
 }
 
 /**
@@ -920,6 +941,7 @@ function angleBlank(root) {
   note.classList.remove('pending');
   chartMessage(root.querySelector('#angle-main'), PENDING, true);
   chartMessage(root.querySelector('#angle-dp'), PENDING, true);
+  clearLegend(root.querySelector('#angle-dp-legend'), true);
 }
 
 /** The comparison could not be finished: say so, and take away what was still waiting for its numbers. */
@@ -996,7 +1018,9 @@ export function renderAngles(root, c, rows, angles, onPick) {
   note.classList.remove('pending');
   const spec = angleSpecs(c, rows);
   lineChart(root.querySelector('#angle-main'), spec.main);
-  lineChart(root.querySelector('#angle-dp'), { ...spec.dp, legendHost: root.querySelector('#angle-dp-legend') });
+  const legend = root.querySelector('#angle-dp-legend');
+  lineChart(root.querySelector('#angle-dp'), { ...spec.dp, legendHost: legend });
+  releaseLegend(legend);
 }
 
 // ── plain-text report ────────────────────────────────────────

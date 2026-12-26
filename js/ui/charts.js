@@ -105,6 +105,11 @@ export function valueAxis(values, { include = [], floor, refs = [] } = {}) {
  *   empty     text shown instead of a chart when there is nothing to plot
  */
 export function lineChart(host, spec) {
+  // The width is read before anything is taken away. Reading it makes the browser lay the page
+  // out, and with the host emptied the page is shorter at that moment by the height of the chart:
+  // a reader near the end of the page would be moved up by that much in a browser that keeps the
+  // scroll position inside the page it has just laid out (WebKit), and stay there.
+  const width = host.clientWidth;
   host._chart?.destroy();
   host.classList.remove('pending');
   host.style.minHeight = '';
@@ -175,8 +180,8 @@ export function lineChart(host, spec) {
   let active = null; // index into spec.xs
   let geo = null;
 
-  function draw() {
-    const W = Math.max(260, Math.round(host.clientWidth || 600));
+  function draw(measured = host.clientWidth) {
+    const W = Math.max(260, Math.round(measured || 600));
     const H = spec.height ?? 300;
     const mL = Math.max(34, Math.ceil(Math.max(...yTicks.map((t) => textWidth(spec.y.format(t)))) + 12));
     const strip = spec.bands?.length ? 20 : 0; // band names, in a strip above the plot
@@ -397,7 +402,7 @@ export function lineChart(host, spec) {
     e.preventDefault();
   });
 
-  draw();
+  draw(width);
   let lastW = host.clientWidth;
   let raf = 0;
   const ro =
@@ -406,7 +411,7 @@ export function lineChart(host, spec) {
           if (host.clientWidth === lastW) return;
           lastW = host.clientWidth;
           cancelAnimationFrame(raf);
-          raf = requestAnimationFrame(draw);
+          raf = requestAnimationFrame(() => draw());
         })
       : null;
   ro?.observe(host);

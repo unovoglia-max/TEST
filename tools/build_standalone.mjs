@@ -192,7 +192,9 @@ export async function buildRelease() {
   const head = `BPHE 설계 계산서 v${VERSION} (${RELEASED})
 브레이징 판형 열교환기(BPHE) 예비 설계 프로그램
 `;
-  const browsers = `Edge, Chrome, Firefox, Safari의 2021년 이후 버전에서 동작합니다.
+  const browsers = `Edge, Chrome, Firefox, Safari의 2021년 이후 버전에 맞추어 만들었습니다.
+  현재 버전의 Chrome, Edge, Firefox와 Safari 계열 엔진(WebKit)에서 점검했고,
+  실제 Safari와 옛 버전 브라우저에서는 점검하지 못했습니다.
   Internet Explorer에서는 동작하지 않습니다.`;
   const common = `
 [인터넷 연결]
