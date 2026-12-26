@@ -385,24 +385,40 @@ test('the last column of a comparison keeps room for everything a row can say th
     assert.equal(found.length, 1, `${selector}: one rule`);
     return found[0][1];
   };
+  // The declarations of a rule, each as "property: value", sorted. The rules below are held to exactly these:
+  // one more declaration in one of them (other padding for the bold list only, say) and the boxes are no longer alike.
+  const declarations = (body) =>
+    body
+      .split(';')
+      .map((d) => d.trim().replace(/\s+/g, ' '))
+      .filter(Boolean)
+      .sort();
   const both = ruleOf('table.data thead th[data-room]::after, table.data thead th[data-best]::before');
-  for (const part of ['display: block;', 'white-space: pre;', 'height: 0;', 'overflow: hidden;', 'visibility: hidden;', 'font-family: var(--font-body);', 'font-size: 11.5px;', 'font-variant-numeric: tabular-nums;', 'padding: 0 7px;', 'border: solid transparent;', 'border-width: 0 1px;']) assert.ok(both.includes(part), part);
-  assert.ok(!both.includes('font-weight'), 'the weight is set for each list');
-  const plain = ruleOf('table.data thead th[data-room]::after');
-  for (const part of ['content: attr(data-room);', 'font-weight: 400;']) assert.ok(plain.includes(part), part);
-  const strong = ruleOf('table.data thead th[data-best]::before');
-  for (const part of ['content: attr(data-best);', 'font-weight: 600;']) assert.ok(strong.includes(part), part);
+  assert.deepEqual(declarations(both), ['border-width: 0 1px', 'border: solid transparent', 'display: block', 'font-family: var(--font-body)', 'font-size: 11.5px', 'font-variant-numeric: tabular-nums', 'height: 0', 'overflow: hidden', 'padding: 0 7px', 'visibility: hidden', 'white-space: pre']);
+  // (the shorthand comes before the widths it would otherwise reset)
+  assert.ok(both.indexOf('border: solid transparent;') < both.indexOf('border-width: 0 1px;'));
+  // the weight, and nothing else, is set for each list
+  assert.deepEqual(declarations(ruleOf('table.data thead th[data-room]::after')), ['content: attr(data-room)', 'font-weight: 400']);
+  assert.deepEqual(declarations(ruleOf('table.data thead th[data-best]::before')), ['content: attr(data-best)', 'font-weight: 600']);
   // the box they are laid out in is that of a mark in a cell: the same font, size and figures, padding and border, and the two weights
   assert.ok(ruleOf('table.data td').includes('font-variant-numeric: tabular-nums;'));
-  const tag = ruleOf('.tag');
-  for (const part of ['padding: 0 7px;', 'border: 1px solid', 'font-family: var(--font-body);', 'font-size: 11.5px;']) assert.ok(tag.includes(part), part);
-  assert.ok(!tag.includes('font-weight'), 'a mark has the weight of its cell');
-  assert.ok(ruleOf('.tag.best').includes('font-weight: 600;'));
+  assert.deepEqual(declarations(ruleOf('.tag')), ['border-radius: 999px', 'border: 1px solid var(--rule-strong)', 'display: inline-block', 'font-family: var(--font-body)', 'font-size: 11.5px', 'line-height: 18px', 'padding: 0 7px', 'white-space: nowrap']);
+  // the mark of the best row differs in colours and in weight only: anything else (a size, a line height, a
+  // place on the line) would make its row taller or shorter than the same row while it waits
+  assert.deepEqual(declarations(ruleOf('.tag.best')), ['background: var(--ink)', 'border-color: var(--ink)', 'color: var(--on-ink)', 'font-weight: 600']);
   const bodies = rules.filter(([name]) => name === 'body').map(([, body]) => body);
   assert.ok(bodies.length >= 1 && bodies[0].includes('font-family: var(--font-body);') && bodies.every((body) => !body.includes('font-weight')), 'the weight of a cell is the plain one');
   // no other rule styles a mark or one of the two lists (in one table only, say): the two boxes would no longer be alike
   const known = ['.tag', '.tag.best', 'table.data thead th[data-room]::after, table.data thead th[data-best]::before', 'table.data thead th[data-room]::after', 'table.data thead th[data-best]::before'];
   for (const [name] of rules) if (/\.tag(?![\w-])|data-(room|best)/.test(name)) assert.ok(known.includes(name), name);
+  // ... nor does one reach a mark without naming it: a mark is a span, and every rule for spans is for those of another part of the page
+  const spans = rules.filter(([name]) => /(^|[\s>+~,(])span(?![\w-])/.test(name)).map(([name]) => name);
+  assert.ok(spans.length >= 5);
+  for (const name of spans) assert.match(name, /^\.(seg|meter|share|legend-item|tooltip-row)[\s>[]/, name);
+  // ... and nothing is styled from outside the stylesheet: the page has no style attribute, the scripts set none on a mark
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(!/\sstyle\s*=/i.test(html), 'index.html has a style attribute');
+  assert.ok(!/verdict\.style|verdict\.setAttribute\('style'/.test(source));
   // a saved sheet carries neither list
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   assert.match(main, /querySelectorAll\('\[data-room\], \[data-best\]'\)/);
