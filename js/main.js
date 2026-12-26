@@ -411,7 +411,10 @@ function reportHtml() {
   });
   // nor are they calculated anew: the column needs no room for words that a saved row never shows,
   // and the file should not hold them where a search for such a word would find them
-  clone.querySelectorAll('[data-room]').forEach((n) => n.removeAttribute('data-room'));
+  clone.querySelectorAll('[data-room], [data-best]').forEach((n) => {
+    n.removeAttribute('data-room');
+    n.removeAttribute('data-best');
+  });
   const date = last?.vm.title.find(([k]) => k === '계산일')?.[1] ?? '';
   const css = collectCss().replace(/<\/style/gi, '<\\/style');
   return `<!DOCTYPE html>

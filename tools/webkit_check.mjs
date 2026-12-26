@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
-import { VERDICTS } from '../js/ui/results.js';
+import { VERDICTS, BEST } from '../js/ui/results.js';
 import { INSTALLED_HTML } from './build_standalone.mjs';
 import { expected, diffLines, headline, outcome, readAngleCard, angleProblems, rowInputChecks } from './page_lib.mjs';
 
@@ -187,6 +187,8 @@ if (ENGINE === 'webkitgtk') {
 rmSync(work, { recursive: true, force: true });
 
 // ── compare ──────────────────────────────────────────────────
+// widths and heights that should be the same are compared to this many px: layout engines count in 1/64 or 1/60 px
+const WIDTH_TOLERANCE = 0.02;
 let checks = 0;
 const failed = [];
 const check = (name, ok, detail = '') => {
@@ -251,17 +253,47 @@ for (const [i, s] of rec.steps.entries()) {
 }
 // The last column of a comparison keeps the room of the widest thing a row can say there, so that a
 // table is as wide while its rows wait as when they are calculated. The page lays the words out
-// unseen in the heading cell; whether this engine does that as meant is measured at every step.
+// unseen in the heading cell; whether this engine does that as meant is measured at every step,
+// alone and in the tables themselves (see room() in page_driver.js).
 {
   const seen = rec.steps.flatMap((s) => (s.room ?? []).map((r) => ({ ...r, label: s.label })));
-  const wrong = seen.filter((r) => r.words !== VERDICTS.length || !(Math.abs(r.heading - r.marks) <= 0.1) || !(r.column >= r.marks - 0.1));
+  const px = (x) => Math.round(x * 1000) / 1000;
+  const wrong = seen.filter((r) => r.words !== VERDICTS.length || r.best !== BEST.length || !(Math.abs(r.heading - r.marks) <= WIDTH_TOLERANCE) || !(r.column >= r.marks - WIDTH_TOLERANCE));
   const off = Math.max(0, ...seen.map((r) => Math.abs(r.heading - r.marks)));
   check(
     'at every step the last column of each comparison keeps the room of the widest thing a row can say there',
     seen.length >= 150 && wrong.length === 0,
-    `${seen.length} tables measured; ${wrong.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.words} words, heading alone ${r.heading}, marks alone ${r.marks}, column on the page ${r.column}`).join('\n')}`,
+    `${seen.length} tables measured; ${wrong.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.words} words and ${r.best} in bold, heading alone ${r.heading}, marks alone ${r.marks}, column on the page ${r.column}`).join('\n')}`,
   );
-  rec.room = `${seen.length} tables measured: the room kept is ${seen[0] ? Math.round(seen[0].heading * 100) / 100 : '?'} px, the widest mark needs ${seen[0] ? Math.round(seen[0].marks * 100) / 100 : '?'} px, largest difference ${Math.round(off * 1000) / 1000} px`;
+  const moved = seen.filter((r) => !(r.moved <= WIDTH_TOLERANCE) || !(r.rows >= 1) || !r.restored);
+  const most = Math.max(0, ...seen.map((r) => r.moved));
+  check(
+    'at every step no word makes the column or its table wider or narrower (every row made to say each word in turn)',
+    seen.length >= 150 && moved.length === 0,
+    moved.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.rows} rows, moved by ${px(r.moved)} px with "${r.by}"${r.restored ? '' : ', and not as wide afterwards as before'}`).join('\n'),
+  );
+  const unlisted = seen.filter((r) => r.unlisted.length);
+  const said = [...new Set(seen.flatMap((r) => r.said))];
+  check(
+    'at every step what the rows say is in the list the column is sized by, and what is bold in the list of the bold',
+    unlisted.length === 0 && said.length >= 5 && said.every((w) => VERDICTS.includes(w)),
+    `${unlisted.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.unlisted.join(', ')}`).join('\n')}\nsaid: ${said.join(', ')}`,
+  );
+  rec.room = `${seen.length} tables measured: the room kept is ${seen[0] ? Math.round(seen[0].heading * 100) / 100 : '?'} px, the widest mark needs ${seen[0] ? Math.round(seen[0].marks * 100) / 100 : '?'} px, largest difference ${px(off)} px; with every row saying each of the ${VERDICTS.length} words in turn the column moved by at most ${px(most)} px; ${said.length} of the words were on screen`;
+}
+// A row is as tall without its numbers as with them: a table of rows that wait for their first
+// numbers is then as tall as the table it becomes. Measured at every step with the fonts this
+// engine really uses (see rows() in page_driver.js).
+{
+  const seen = rec.steps.flatMap((s) => (s.rows ?? []).map((r) => ({ ...r, label: s.label })));
+  const wrong = seen.filter((r) => !(r.rows >= 1) || !(r.worst <= WIDTH_TOLERANCE) || !(Math.abs(r.full - r.bare) <= WIDTH_TOLERANCE) || !r.restored);
+  const most = Math.max(0, ...seen.map((r) => Math.max(r.worst, Math.abs(r.full - r.bare))));
+  check(
+    'at every step a row of a comparison is as tall without its numbers as with them',
+    seen.length >= 150 && wrong.length === 0,
+    `${seen.length} tables measured; ${wrong.slice(0, 4).map((r) => `${r.label}, ${r.table}: ${r.rows} rows, a row differs by ${r.worst} px, the table is ${r.full} px with numbers and ${r.bare} px without`).join('\n')}`,
+  );
+  rec.rowHeights = `${seen.length} tables measured: with the numbers taken out a row differs by at most ${Math.round(most * 1000) / 1000} px`;
 }
 // real keys and mouse buttons (a Playwright engine only)
 if (ENGINE !== 'webkitgtk') {
@@ -272,12 +304,13 @@ if (ENGINE !== 'webkitgtk') {
 console.log(`${rec.engine} — ${rec.userAgent}`);
 console.log(`${rec.steps.length} steps in ${((Date.now() - t0) / 1000).toFixed(0)} s (${rec.steps.length - refused} results, ${refused} refusals, ${angleCards} angle comparisons compared)`);
 console.log(`last column of the comparisons: ${rec.room}`);
+console.log(`rows of the comparisons: ${rec.rowHeights}`);
 if (process.argv.includes('--verbose')) for (const l of lines) console.log('  ' + l);
 for (const f of failed.slice(0, 30)) console.log('  FAIL ' + f);
 console.log(`${checks} checks, ${failed.length} failed`);
 if (process.argv.includes('--annotate')) {
   const oneLine = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-  console.log(`::notice title=Step check in ${oneLine(rec.engine)}::${rec.steps.length} steps, ${checks} checks, ${failed.length} failed`);
+  console.log(`::notice title=Step check in ${oneLine(rec.engine)}::${oneLine(`${rec.steps.length} steps, ${checks} checks, ${failed.length} failed\nlast column of the comparisons: ${rec.room}\nrows of the comparisons: ${rec.rowHeights}`)}`);
   failed.slice(0, 8).forEach((f) => console.log(`::error title=Step check in ${oneLine(rec.engine)}::${oneLine(f.slice(0, 1200))}`));
 }
 process.exit(failed.length ? 1 : 0);

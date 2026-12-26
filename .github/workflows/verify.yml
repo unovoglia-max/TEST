@@ -2,7 +2,7 @@
 # Windows and macOS; the installer on real Windows (Windows Server 2022 and 2025, and Windows 11
 # on Arm, which is a desktop edition): install, repair, upgrade, removal, a user without
 # administrator rights, a user with a Korean name, Microsoft Defender; ClamAV; the program in
-# Edge, Firefox and WebKit.
+# Edge, Firefox and WebKit, also at other scales than 100 %.
 # It needs no secrets and gets a read-only token. Each step writes what it found as an annotation
 # of the run. To stop these checks, delete this file.
 name: verify
@@ -56,6 +56,9 @@ jobs:
       - name: Step by step in WebKit (the build for Linux)
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Step check in WebKit on Linux" "node tools/webkit_check.mjs --engine webkit --annotate"
+      - name: The comparison tables at other scales and with other fonts, in WebKit (the build for Linux)
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Scale check in WebKit on Linux" "node tools/scale_check.mjs --engine webkit --annotate"
 
   windows:
     name: ${{ matrix.os }} (installer, Defender, Edge)
@@ -123,6 +126,13 @@ jobs:
       - name: Step by step in Firefox
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Step check in Firefox" "node tools/webkit_check.mjs --engine firefox --annotate"
+      # browser zoom and the display scaling of Windows: 50 % to 200 %
+      - name: The comparison tables at other scales and with other fonts, in Edge
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Scale check in Edge" "node tools/scale_check.mjs --channel msedge --annotate"
+      - name: The same in Firefox
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Scale check in Firefox" "node tools/scale_check.mjs --engine firefox --annotate"
 
   macos:
     name: macOS (unit tests, WebKit)
@@ -145,3 +155,6 @@ jobs:
       - name: Step by step in WebKit
         if: ${{ !cancelled() }}
         run: node tools/ci_step.mjs "Step check in WebKit" "node tools/webkit_check.mjs --engine webkit --annotate"
+      - name: The comparison tables at other scales and with other fonts, in WebKit
+        if: ${{ !cancelled() }}
+        run: node tools/ci_step.mjs "Scale check in WebKit" "node tools/scale_check.mjs --engine webkit --annotate"

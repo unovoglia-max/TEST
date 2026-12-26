@@ -21,7 +21,7 @@ import { pathToFileURL } from 'node:url';
 import { ROOT } from '../tests/helpers.mjs';
 import { VERSION } from '../js/ui/version.js';
 import { makeRng } from './stress_lib.mjs';
-import { pageVersusSources, anglesVersusSources, outcome, stickingOut, launchOptions, annotate } from './page_lib.mjs';
+import { pageVersusSources, anglesVersusSources, tableProblems, outcome, stickingOut, launchOptions, annotate } from './page_lib.mjs';
 
 let chromium;
 try {
@@ -256,6 +256,8 @@ try {
       const angle = await anglesVersusSources(page);
       failures.push(...angle.problems.map((p) => `angle card: ${p}`));
       if (angle.applies) tally.angles++;
+      // the comparison tables as they stand: the room of the last column and the height of the rows, measured in the page
+      failures.push(...(await tableProblems(page)).map((p) => `comparison tables: ${p}`));
       // layout: nothing leaves its card or the window (which is also what makes a page scroll sideways)
       const out = await stickingOut(page);
       if (out.length) failures.push(`layout at ${page.viewportSize().width} px: ${out.join('; ')}`);

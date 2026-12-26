@@ -628,6 +628,13 @@ const VERDICT = { possible: '가능', fewestPlates: '최소 판 수', smallestAr
  */
 export const VERDICTS = [PENDING, ...Object.values(VERDICT), ...Object.values(LIMIT)];
 
+/**
+ * Those of them that can mark the best row of a table. Only these are ever set in bold, and the
+ * column keeps room for them in bold as well: bold text is not as wide as plain text, and in some
+ * fonts it is the narrower of the two.
+ */
+export const BEST = [VERDICT.fewestPlates, VERDICT.smallestArea];
+
 const setText = (node, text) => {
   if (node.textContent !== text) node.textContent = text;
 };
@@ -682,7 +689,7 @@ function fillRow(tr, row) {
   row.cells.forEach((text, i) => setText(tr.children[i + 1], text));
   const verdict = tr.lastElementChild.firstElementChild;
   setText(verdict, row.verdict);
-  verdict.classList.toggle('best', !!row.best);
+  verdict.classList.toggle('best', !!row.best && BEST.includes(row.verdict));
 }
 
 /** A row that is not calculated yet: its last cell says so, and the numbers it showed before stay, greyed. */
@@ -712,9 +719,10 @@ function pickTable(table, head, items, currentKey) {
       hr.append(th);
     }
     // the last column holds words, and its heading stands over them as the headings of numbers
-    // stand over theirs; it keeps room for the widest thing a row can say there (see VERDICTS)
+    // stand over theirs; it keeps room for the widest thing a row can say there (see VERDICTS, BEST)
     hr.lastElementChild.className = 'text';
     hr.lastElementChild.dataset.room = VERDICTS.join('\n');
+    hr.lastElementChild.dataset.best = BEST.join('\n');
     const thead = el('thead');
     thead.append(hr);
     table.replaceChildren(thead, el('tbody'));

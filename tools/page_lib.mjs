@@ -1,12 +1,14 @@
 // Shared by the browser checks (browser_check.mjs, browser_monkey.mjs, webkit_check.mjs):
 // what the source modules, run here in Node, make of the form state a page has stored.
 
-import { refIndex, secondary, plates, loadAllRefrigerants } from '../tests/helpers.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { refIndex, secondary, plates, loadAllRefrigerants, ROOT } from '../tests/helpers.mjs';
 import { plateFromRecord } from '../js/core/geometry.js';
 import { restoreState, knownOptions, STORAGE_KEY } from '../js/ui/state.js';
 import { buildCase } from '../js/ui/case.js';
 import { solveCase, assess, angleRow, sweepAngles } from '../js/core/design.js';
-import { describe, textReport, angleTable, angleFinding, angleSub } from '../js/ui/results.js';
+import { describe, textReport, angleTable, angleFinding, angleSub, VERDICTS, BEST } from '../js/ui/results.js';
 
 loadAllRefrigerants();
 export const base = { index: refIndex, secondary, plateRecords: plates.plates, plates: plates.plates.map(plateFromRecord) };
@@ -430,4 +432,36 @@ export async function anglesVersusSources(page) {
   const shown = await angleCard(page);
   if ((await bannerText(page)) !== null) return { applies: null, problems: [], shown, rows: [] };
   return { shown, ...(await angleProblems(await storedState(page), shown)) };
+}
+
+// ── the comparison tables as a page lays them out ────────────
+const DRIVER = readFileSync(join(ROOT, 'tools', 'page_driver.js'), 'utf8').split('// ---- helpers ----\n')[1];
+/** Widths and heights that should be the same are compared to this many px: layout engines count in 1/64 or 1/60 px. */
+export const SAME_PX = 0.02;
+
+/** What room() or rows() of tools/page_driver.js measures on a page. The helpers are put into the page when it does not have them. */
+export async function measure(page, what) {
+  if (!(await page.evaluate('typeof window.__t === "object" && typeof window.__t.rows === "function"'))) await page.evaluate(DRIVER);
+  return JSON.parse(await page.evaluate(`JSON.stringify(window.__t.${what}())`));
+}
+
+/**
+ * What is wrong with the comparison tables of a page as they stand: the room the last column keeps
+ * (no word a row can say may make the column or its table wider or narrower, and what the rows say
+ * must be in the lists the column is sized by) and the height of the rows (a row is as tall
+ * without its numbers as with them). An empty list when all is well, or when no table is shown.
+ */
+export async function tableProblems(page) {
+  const problems = [];
+  const px = (x) => Math.round(x * 1000) / 1000;
+  for (const r of await measure(page, 'room')) {
+    if (r.words !== VERDICTS.length || r.best !== BEST.length) problems.push(`${r.table}: its heading lists ${r.words} words and ${r.best} of them for bold, not ${VERDICTS.length} and ${BEST.length}`);
+    if (r.unlisted.length) problems.push(`${r.table}: a row says what is not in the list: ${r.unlisted.join(', ')}`);
+    if (!(Math.abs(r.heading - r.marks) <= SAME_PX)) problems.push(`${r.table}: the room kept (${px(r.heading)} px) is not that of the widest mark (${px(r.marks)} px)`);
+    if (!(r.moved <= SAME_PX) || !r.restored) problems.push(`${r.table}: with every row saying "${r.by}" the column or the table is ${px(r.moved)} px wider or narrower${r.restored ? '' : ', and it is not as wide afterwards as before'}`);
+  }
+  for (const r of await measure(page, 'rows')) {
+    if (!(r.worst <= SAME_PX) || !(Math.abs(r.full - r.bare) <= SAME_PX) || !r.restored) problems.push(`${r.table}: without its numbers a row is ${px(r.worst)} px taller or shorter (the table ${px(r.full)} px with them, ${px(r.bare)} px without)`);
+  }
+  return problems;
 }

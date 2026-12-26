@@ -8,7 +8,7 @@ import { plateFromRecord } from '../js/core/geometry.js';
 import { defaultState, restoreState, getPath, setPath, plateStateFromRecord } from '../js/ui/state.js';
 import { buildCase, liquidFrom } from '../js/ui/case.js';
 import { solveCase, assess, scanCounts, ratePoint, designRow, bestRow, angleRow, sweepAngles, fewestPlates, SpecError } from '../js/core/design.js';
-import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs, angleTable, angleKey, VERDICTS } from '../js/ui/results.js';
+import { describe, textReport, tqSpec, angleName, angleFinding, angleSpecs, angleTable, angleKey, VERDICTS, BEST } from '../js/ui/results.js';
 import { niceTicks, wholeTicks, valueAxis } from '../js/ui/charts.js';
 import { flowToKgs, kgsToFlow, capacityToW, roundSig, fx, sig, signed, convertKept, CAPACITY_UNITS } from '../js/ui/units.js';
 
@@ -348,28 +348,65 @@ test('the last column of a comparison keeps room for everything a row can say th
   const row = (over) => ({ beta: 45, N: 20, found: true, feasible: true, margin: 0.1, area: 2, dpHot: 1e4, dpCold: 1e4, U: 2000, limiting: null, ...over });
   const limits = ['thermal', 'pressure-drop', 'convergence', 'pinch', 'pressure', 'range', 'spec', 'something new'];
   const said = new Set(['계산 중']);
+  const bold = new Set();
   for (const mode of ['design', 'rating']) {
-    for (const r of angleTable({ mode, beta: 45 }, [row({}), ...limits.map((limiting) => row({ found: false, limiting }))]).rows) said.add(r.verdict);
+    for (const rows of [[row({}), ...limits.map((limiting) => row({ found: false, limiting }))], [row({}), row({ beta: 50, N: 18 }), row({ beta: 55, N: 18 })]]) {
+      for (const r of angleTable({ mode, beta: 45 }, rows).rows) {
+        said.add(r.verdict);
+        if (r.best) bold.add(r.verdict);
+      }
+    }
     for (const r of angleTable({ mode, beta: 45 }, [row({})], 3).rows) said.add(r.verdict);
   }
   assert.ok(said.size >= 12, [...said].join(', '));
   for (const label of said) assert.ok(VERDICTS.includes(label), `${label} is not in the list`);
   assert.equal(new Set(VERDICTS).size, VERDICTS.length);
+  // the labels that can be set in bold (the mark of the best row) are listed apart, for the room they need in bold
+  assert.deepEqual([...bold], ['최소 판 수']);
+  assert.deepEqual(BEST, ['최소 판 수', '최소 면적']);
+  for (const label of BEST) assert.ok(VERDICTS.includes(label), label);
   // no row writes a label of its own beside the list (both tables take theirs from it) ...
   const source = readFileSync(new URL('../js/ui/results.js', import.meta.url), 'utf8');
   const lines = source.split('\n').filter((l) => /^\s*verdict: /.test(l));
   assert.equal(lines.length, 2);
   for (const l of lines) assert.ok(!/'[^']*[가-힣][^']*'/.test(l), l.trim());
-  // ... the heading cell of the column carries the list, and the stylesheet lays it out unseen
+  // ... no mark is bold unless its label is one of those listed for it ...
+  assert.match(source, /verdict\.classList\.toggle\('best', !!row\.best && BEST\.includes\(row\.verdict\)\);/);
+  assert.equal(source.split("classList.toggle('best'").length, 2);
+  assert.equal(source.split("'tag best'").length + source.split('"tag best"').length, 2);
+  // ... the heading cell of the column carries both lists, and the stylesheet lays them out unseen
   assert.match(source, /lastElementChild\.dataset\.room = VERDICTS\.join\('\\n'\)/);
+  assert.match(source, /lastElementChild\.dataset\.best = BEST\.join\('\\n'\)/);
   const css = readFileSync(new URL('../css/app.css', import.meta.url), 'utf8');
-  const rule = css.slice(css.indexOf('table.data thead th[data-room]::after {')).split('}')[0];
-  for (const part of ['content: attr(data-room);', 'white-space: pre;', 'height: 0;', 'overflow: hidden;', 'visibility: hidden;', 'font-family: var(--font-body);', 'font-size: 11.5px;', 'font-weight: 600;', 'font-variant-numeric: tabular-nums;', 'padding: 0 8px;']) assert.ok(rule.includes(part), part);
-  // the box it is laid out in is that of a mark in a cell: the same font, size and figures, and padding plus border
-  assert.ok(css.slice(css.indexOf('\n\ntable.data td {')).split('}')[0].includes('font-variant-numeric: tabular-nums;'));
-  const tag = css.slice(css.indexOf('\n.tag {')).split('}')[0];
+  // every rule of the stylesheet, also those inside @media: [selectors, declarations]
+  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim().replace(/\s+/g, ' '), m[2]]);
+  const ruleOf = (selector) => {
+    const found = rules.filter(([name]) => name === selector);
+    assert.equal(found.length, 1, `${selector}: one rule`);
+    return found[0][1];
+  };
+  const both = ruleOf('table.data thead th[data-room]::after, table.data thead th[data-best]::before');
+  for (const part of ['display: block;', 'white-space: pre;', 'height: 0;', 'overflow: hidden;', 'visibility: hidden;', 'font-family: var(--font-body);', 'font-size: 11.5px;', 'font-variant-numeric: tabular-nums;', 'padding: 0 7px;', 'border: solid transparent;', 'border-width: 0 1px;']) assert.ok(both.includes(part), part);
+  assert.ok(!both.includes('font-weight'), 'the weight is set for each list');
+  const plain = ruleOf('table.data thead th[data-room]::after');
+  for (const part of ['content: attr(data-room);', 'font-weight: 400;']) assert.ok(plain.includes(part), part);
+  const strong = ruleOf('table.data thead th[data-best]::before');
+  for (const part of ['content: attr(data-best);', 'font-weight: 600;']) assert.ok(strong.includes(part), part);
+  // the box they are laid out in is that of a mark in a cell: the same font, size and figures, padding and border, and the two weights
+  assert.ok(ruleOf('table.data td').includes('font-variant-numeric: tabular-nums;'));
+  const tag = ruleOf('.tag');
   for (const part of ['padding: 0 7px;', 'border: 1px solid', 'font-family: var(--font-body);', 'font-size: 11.5px;']) assert.ok(tag.includes(part), part);
-  assert.ok(css.slice(css.indexOf('\n.tag.best {')).split('}')[0].includes('font-weight: 600;'));
+  assert.ok(!tag.includes('font-weight'), 'a mark has the weight of its cell');
+  assert.ok(ruleOf('.tag.best').includes('font-weight: 600;'));
+  const bodies = rules.filter(([name]) => name === 'body').map(([, body]) => body);
+  assert.ok(bodies.length >= 1 && bodies[0].includes('font-family: var(--font-body);') && bodies.every((body) => !body.includes('font-weight')), 'the weight of a cell is the plain one');
+  // no other rule styles a mark or one of the two lists (in one table only, say): the two boxes would no longer be alike
+  const known = ['.tag', '.tag.best', 'table.data thead th[data-room]::after, table.data thead th[data-best]::before', 'table.data thead th[data-room]::after', 'table.data thead th[data-best]::before'];
+  for (const [name] of rules) if (/\.tag(?![\w-])|data-(room|best)/.test(name)) assert.ok(known.includes(name), name);
+  // a saved sheet carries neither list
+  const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
+  assert.match(main, /querySelectorAll\('\[data-room\], \[data-best\]'\)/);
+  assert.ok(main.includes("n.removeAttribute('data-room');") && main.includes("n.removeAttribute('data-best');"));
 });
 
 test('an axis that counts plates has ticks at whole numbers only', () => {

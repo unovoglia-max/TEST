@@ -1136,11 +1136,19 @@ table.data thead th.text {
  * and this lays the list out unseen, in the box of a mark: the column is then as wide as its
  * widest label at all times. Without it a table is narrower while it waits, and in a window
  * where it just fits its card the horizontal scrollbar comes and goes at every calculation.
- * The text is set exactly as that of a mark in a cell (.tag.best in td.text), tabular figures
- * included: they come to a mark from its cell, and in some fonts they change the width of a space.
+ *
+ * The box is that of a mark in a cell (.tag in td.text), property by property:
+ * - the same padding and the same border at the sides. A border is drawn in whole device pixels,
+ *   so in a browser that is zoomed out a border of 1px is wider than 1px; padding of 8px in place
+ *   of 7px and a border left the room up to 2px short there;
+ * - the same font, size and figures. Tabular figures come to a mark from its cell, and in some
+ *   fonts they change the width of a space;
+ * - the same weight. A mark is set in the plain weight of its cell, and the mark of the best row
+ *   in bold. The labels that can be the best row's (data-best) are laid out in bold as well, in
+ *   a second box, since bold text may be wider or narrower than plain text.
  */
-table.data thead th[data-room]::after {
-  content: attr(data-room);
+table.data thead th[data-room]::after,
+table.data thead th[data-best]::before {
   display: block;
   height: 0;
   overflow: hidden;
@@ -1148,9 +1156,20 @@ table.data thead th[data-room]::after {
   white-space: pre;
   font-family: var(--font-body);
   font-size: 11.5px;
-  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  padding: 0 8px;
+  padding: 0 7px;
+  border: solid transparent;
+  border-width: 0 1px;
+}
+
+table.data thead th[data-room]::after {
+  content: attr(data-room);
+  font-weight: 400;
+}
+
+table.data thead th[data-best]::before {
+  content: attr(data-best);
+  font-weight: 600;
 }
 
 .share {

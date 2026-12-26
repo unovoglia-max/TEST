@@ -20,7 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { refIndex, plates, ROOT } from '../tests/helpers.mjs';
 import { defaultState, STORAGE_KEY } from '../js/ui/state.js';
 import { VERSION } from '../js/ui/version.js';
-import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, anglesVersusSources, stickingOut, launchOptions, annotate, rowInputChecks, spaceDidNotScroll } from './page_lib.mjs';
+import { base, outcome, settled, clipboardText, storedState, bannerText as banner, pageVersusSources, anglesVersusSources, stickingOut, launchOptions, annotate, rowInputChecks, spaceDidNotScroll, measure, tableProblems, SAME_PX } from './page_lib.mjs';
 import { ANGLE_SWEEP } from '../js/core/design.js';
 
 let chromium;
@@ -1175,7 +1175,13 @@ if (wanted('P')) {
       const inSheet = await sheet.evaluate(() => ['#angle-table', '#compare-table'].map((id) => ({ markup: document.querySelector(id).outerHTML, text: document.querySelector(id).textContent })));
       const more = words.filter((w) => inSheet.some((t) => count(t.markup, w) !== count(t.text, w)));
       const onPage = await page.evaluate(() => [...document.querySelectorAll('#angle-table thead th[data-room], #compare-table thead th[data-room]')].map((th) => th.dataset.room.split('\n').length));
-      const kept = await sheet.evaluate(() => document.querySelectorAll('[data-room]').length);
+      const boldOnPage = await page.evaluate(() => [...document.querySelectorAll('#angle-table thead th[data-best], #compare-table thead th[data-best]')].map((th) => th.dataset.best.split('\n').length));
+      const kept = await sheet.evaluate(() => document.querySelectorAll('[data-room], [data-best]').length);
+      // the same for the file as it was written, read as text: none of the words anywhere but in what the sheet shows,
+      // and no element with one of the two lists (the stylesheet of the sheet still names the attributes in its rules)
+      const shownText = await sheet.evaluate(() => document.body.textContent);
+      const beyond = words.filter((w) => count(saved, w) !== count(shownText, w));
+      check('saved sheet: as a file it holds none of those words but where it shows them, and neither list of the page', beyond.length === 0 && !/data-(room|best)\s*=/.test(saved) && boldOnPage.length === 2 && boldOnPage.every((n) => n === 2), `${beyond.map((w) => `${w}: ${count(saved, w)} in the file, ${count(shownText, w)} shown`).join(', ')} / on the page: ${boldOnPage.join(' ')}`);
       check('saved sheet: its tables hold no word that a row does not show (the page keeps the words, unseen, for the width of the column)', more.length === 0 && kept === 0 && onPage.length === 2 && onPage.every((n) => n === words.length), `${more.join(', ')} / cells of the sheet that keep the words: ${kept} / on the page: ${onPage.join(' ')}`);
     }
     // the last column holds words: its heading starts where the marks of its rows start, on the page and in the sheet
@@ -1432,6 +1438,16 @@ if (wanted('Q')) {
     // check above). Taller lines for the numbers show the same on any machine, whatever its fonts.
     await page.addStyleTag({ content: 'table.data tr.clickable td:not(.text) { line-height: 2.2 !important; }' });
     await page.waitForTimeout(100);
+    // first measured in the tables themselves, the plate table included (its rows wait without numbers
+    // only at the first calculation, which the switches below do not show): the numbers are taken out and put back
+    {
+      const rows = await measure(page, 'rows');
+      check(
+        'numbers in taller lines than the names: a row of either table is as tall without its numbers as with them',
+        rows.length === 2 && rows.every((r) => r.rows >= 6 && r.worst <= SAME_PX && Math.abs(r.full - r.bare) <= SAME_PX && r.restored),
+        rows.map((r) => `${r.table}: ${r.rows} rows, a row differs by ${r.worst} px, the table is ${r.full} px with numbers and ${r.bare} px without`).join('; '),
+      );
+    }
     for (const mode of ['rating', 'design']) {
       await watch(page);
       await seg(page, `mode-${mode}`);
@@ -1542,6 +1558,9 @@ if (wanted('Q')) {
       note(`좁은 창(390 px), ${mode === 'design' ? '설계' : '검토'}: 다시 계산하는 ${w.frames}프레임 동안 표 너비 변화 최대 ${Math.max(...w.min.map((m, i) => Math.round((w.max[i] - m) * 10) / 10))}px`);
       check(`${mode}, narrow window: both tables are wider than their cards`, w.first.every((x) => x.width > x.room + 20), course);
       check(`${mode}, narrow window: a table is as wide while its rows wait as when they are calculated`, busy && w.frames > 30 && w.min.every((m, i) => w.max[i] - m <= 0.1), `${w.frames} frames; ${course}`);
+      // the rows of the example say only some of the words: every row is made to say each word in turn (and put back)
+      const wrong = await tableProblems(page);
+      check(`${mode}, narrow window: no word a row can say makes a table wider or narrower, and a row is as tall without its numbers`, wrong.length === 0, wrong.join('\n'));
     }
     await ctx.close();
   }
