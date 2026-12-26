@@ -1115,6 +1115,16 @@ table.data tr.stale td {
   opacity: 0.4;
 }
 
+/*
+ * A cell of such a row that has no number yet still holds a line in its own font. Numbers and
+ * names are set in different fonts, and where the two do not sit on the line alike (Consolas
+ * beside Malgun Gothic on Windows) a row with numbers is a fraction of a pixel taller than a row
+ * without: a table of nine new rows was 6.75px shorter than the table it became a moment later.
+ */
+table.data tr.clickable td:empty::before {
+  content: "\00a0";
+}
+
 .share {
   display: inline-block;
   width: 56px;

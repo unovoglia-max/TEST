@@ -267,7 +267,8 @@ export const spaceDidNotScroll = (before, after) => Math.abs(after.y - before.y)
  * Real key presses and mouse buttons on the rows of the angle comparison, which a script inside
  * the page cannot make: Enter and Space on the button of a row, a key that is held down, Tab while
  * the table is being calculated anew, a mouse button that stays down while every row gets new
- * numbers, two clicks in a row, and where the keyboard focus is afterwards.
+ * numbers, two clicks in a row, a click on the row that is applied already (an angle, a plate),
+ * and where the keyboard focus is afterwards.
  * The page must show the angle comparison of a design at H 65° with the nine angles of the sweep
  * and nothing else in the way; it is left like that. Returns [{ what, ok, detail }].
  */
@@ -386,6 +387,15 @@ export async function rowInputChecks(page, settle = () => settled(page)) {
     await page.waitForTimeout(600);
     said = await toasts();
     say('a click on the row that is applied says so and calculates nothing', said.length === 1 && said[0] === '쉐브론 각 55°는 이미 적용되어 있습니다.' && (await began()) === before, `${said.join(' / ')}; calculations started: ${(await began()) - before}`);
+  }
+  // and so does the row of the plate that is applied, in the plate comparison
+  {
+    const plate = (await state()).plate.id;
+    const before = await began();
+    await page.locator(`#compare-table tbody tr[data-key="${plate}"] td`).nth(1).click();
+    await page.waitForTimeout(600);
+    said = await toasts();
+    say('a click on the row of the plate that is applied says so and calculates nothing', said.length === 1 && said[0] === `${plate} 판형은 이미 적용되어 있습니다.` && (await began()) === before, `${plate}: ${said.join(' / ')}; calculations started: ${(await began()) - before}`);
   }
   // the rows are the elements they were before all this
   const kept = await page.evaluate(() => {

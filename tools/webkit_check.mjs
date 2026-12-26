@@ -250,7 +250,7 @@ for (const [i, s] of rec.steps.entries()) {
 }
 // real keys and mouse buttons (a Playwright engine only)
 if (ENGINE !== 'webkitgtk') {
-  check('the checks with real keys and mouse buttons ran', (rec.real ?? []).length === 15, String((rec.real ?? []).length));
+  check('the checks with real keys and mouse buttons ran', (rec.real ?? []).length === 16, String((rec.real ?? []).length));
   for (const r of rec.real ?? []) check(`real input: ${r.what}`, r.ok, r.detail);
 }
 

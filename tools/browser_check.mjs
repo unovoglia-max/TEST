@@ -1226,10 +1226,18 @@ if (wanted('Q')) {
     window.setTimeout = (fn, ms, ...rest) => real(fn, ms ? ms : 120, ...rest);
   };
   const again = (page) => page.evaluate(() => document.querySelector('#f-margin').dispatchEvent(new Event('input', { bubbles: true })));
+  const WATCHED_PARTS = [
+    ['part: finding', '#angle-note'],
+    ['part: angle table', '#angle-table'],
+    ['part: a row of the angle table', '#angle-table tbody tr:nth-child(2)'],
+    ['part: angle charts', '#angle-card .chart-pair'],
+    ['part: hint of the angle card', '#angle-hint'],
+    ['part: plate table', '#compare-table'],
+  ];
   const busyTable = (page, id) => page.waitForFunction((t) => document.getElementById(t).getAttribute('aria-busy') === 'true', id, { timeout: 15000, polling: 20 }).then(() => true, () => false);
   // where the three cards are, frame by frame, from now on
   const watch = (page) =>
-    page.evaluate(() => {
+    page.evaluate((PARTS) => {
       const read = () => {
         const o = {};
         for (const id of ['scan-card', 'angle-card', 'compare-card']) {
@@ -1238,6 +1246,11 @@ if (wanted('Q')) {
           o[`${id} height`] = r.height;
         }
         o['page height'] = document.documentElement.scrollHeight;
+        // the parts of the two cards with a table: not judged, but named in the message, so that it says what moved
+        for (const [name, selector] of PARTS) {
+          const e = document.querySelector(selector);
+          if (e) o[name] = e.getBoundingClientRect().height;
+        }
         return o;
       };
       const first = read();
@@ -1253,7 +1266,7 @@ if (wanted('Q')) {
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
-    });
+    }, WATCHED_PARTS);
   // What the watch saw. `most` is the widest range any of the measures went through. A page that is
   // different afterwards (other columns, another chart) may end with other heights than it began
   // with, so `beyond` says how far a measure left the range between its first and its last value:
@@ -1264,7 +1277,9 @@ if (wanted('Q')) {
       g.on = false;
       const last = g.read();
       const r1 = (x) => Math.round(x * 10) / 10;
-      const keys = Object.keys(g.min);
+      const all = Object.keys(g.min);
+      // judged are the cards and the page; their parts are only named
+      const keys = all.filter((k) => !k.startsWith('part: '));
       const spans = keys.map((k) => [k, r1(g.max[k] - g.min[k])]);
       const beyond = keys.map((k) => [k, r1(Math.max(0, Math.min(g.first[k], last[k]) - g.min[k], g.max[k] - Math.max(g.first[k], last[k])))]);
       return {
@@ -1274,7 +1289,7 @@ if (wanted('Q')) {
         tallest: Math.max(...spans.filter((x) => /-card height$/.test(x[0])).map((x) => x[1])),
         spans: spans.filter((x) => x[1] > 0.5).map((x) => x.join(' ')).join(', '),
         beyond: Math.max(...beyond.map((x) => x[1])),
-        course: keys
+        course: all
           .filter((k) => g.max[k] - g.min[k] > 0.5)
           .map((k) => `${k} ${r1(g.first[k])} at first, ${r1(last[k])} at last, between ${r1(g.min[k])} and ${r1(g.max[k])} on the way`)
           .join('; '),
@@ -1384,6 +1399,27 @@ if (wanted('Q')) {
       await compare(page, `after switching to ${mode}`);
       const res = await anglesVersusSources(page);
       check(`${mode}: the angle card equals the sources`, res.problems.length === 0, res.problems.join('\n'));
+    }
+    // The same two switches with the numbers set in taller lines than the names. On Windows the
+    // numbers (Consolas) reach lower on the line than the names (Malgun Gothic), so a row with
+    // numbers is 0.75px taller than a row whose cells are empty; the table of nine new rows that
+    // a switch of mode makes was 6.75px shorter than the table it became (found in Edge by the
+    // check above). Taller lines for the numbers show the same on any machine, whatever its fonts.
+    await page.addStyleTag({ content: 'table.data tr.clickable td:not(.text) { line-height: 2.2 !important; }' });
+    await page.waitForTimeout(100);
+    for (const mode of ['rating', 'design']) {
+      await watch(page);
+      await seg(page, `mode-${mode}`);
+      const busy = await busyTable(page, 'angle-table');
+      const during = await tables(page);
+      await settled(page);
+      const move = await moved(page);
+      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환, 숫자 칸의 줄을 이름보다 높게 한 화면에서 ${move.frames}프레임: 처음과 끝 사이를 벗어난 폭 최대 ${move.beyond}px (${move.course || '변화 없음'})`);
+      check(
+        `${mode}, numbers in taller lines than the names: a table of rows that wait is as tall as the table it becomes`,
+        busy && during.angle.rows.filter((r) => r.stale && r.numbers.every((x) => x === '')).length >= 6 && move.frames > 30 && move.beyond <= 2,
+        `${move.frames} frames; ${during.angle.rows.filter((r) => r.stale).length} rows waited; ${move.course}`,
+      );
     }
     await ctx.close();
   }
