@@ -1270,6 +1270,8 @@ if (wanted('Q')) {
       return {
         frames: g.frames,
         most: Math.max(...spans.map((x) => x[1])),
+        // the same for the heights of the three cards alone (what lies above them may be another result)
+        tallest: Math.max(...spans.filter((x) => /-card height$/.test(x[0])).map((x) => x[1])),
         spans: spans.filter((x) => x[1] > 0.5).map((x) => x.join(' ')).join(', '),
         beyond: Math.max(...beyond.map((x) => x[1])),
         course: keys
@@ -1358,9 +1360,10 @@ if (wanted('Q')) {
   {
     const { ctx, page } = await open({}, { init: slow });
     for (const mode of ['rating', 'design']) {
+      // watched from before the switch: what the switch takes away has to keep its room from the first frame on
+      await watch(page);
       await seg(page, `mode-${mode}`);
       check(`${mode}: the comparison is calculated`, await busyTable(page, 'angle-table'));
-      await watch(page);
       const during = await tables(page);
       check(`${mode}: all nine rows are there at once, with their names, waiting for their numbers`, during.angle.rows.length === 9 && during.angle.rows.every((r) => r.name && (r.stale ? r.verdict === '계산 중' : true)) && during.angle.rows.filter((r) => r.stale).length >= 6, JSON.stringify(during.angle.rows.map((r) => [r.name, r.stale, r.numbers.join('')])));
       check(`${mode}: rows of the other mode do not keep their numbers`, during.angle.rows.filter((r) => r.stale).every((r) => r.numbers.every((x) => x === '')), JSON.stringify(during.angle.rows.find((r) => r.stale)));
@@ -1368,12 +1371,13 @@ if (wanted('Q')) {
       if (mode === 'rating') await shot(page.locator('#angle-card'), 'Q-angle-other-mode.png');
       await settled(page);
       const move = await moved(page);
-      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환 뒤 계산이 끝날 때까지 ${move.frames}프레임: 카드 위치·높이 변화 최대 ${move.most}px, 처음과 끝 사이를 벗어난 폭 최대 ${move.beyond}px (${move.course || '변화 없음'})`);
-      // The other mode has other columns and another chart, so the card may end a little taller or
-      // shorter than it began (how much depends on the fonts of the machine). What must not
-      // happen is that it shrinks and grows again on the way.
-      check(`${mode}: until it is finished no card shrinks and grows again`, move.frames > 30 && move.beyond <= 2, `${move.frames} frames; ${move.course}`);
-      check(`${mode}: the cards end within a line or two of where they began`, move.most <= 40, `${move.frames} frames; ${move.course}`);
+      note(`${mode === 'rating' ? '설계 → 검토' : '검토 → 설계'} 전환 직전부터 계산이 끝날 때까지 ${move.frames}프레임: 카드 위치·높이 변화 최대 ${move.most}px, 처음과 끝 사이를 벗어난 폭 최대 ${move.beyond}px (${move.course || '변화 없음'})`);
+      // The other mode has other columns and another chart, and another result above the cards, so
+      // a card may end a little taller or shorter than it began, and lower or higher on the page
+      // (how much depends on the fonts of the machine). What must not happen is that a card
+      // shrinks and grows again on the way, from the switch itself until the comparison is there.
+      check(`${mode}: from the switch until it is finished no card shrinks and grows again`, move.frames > 30 && move.beyond <= 2, `${move.frames} frames; ${move.course}`);
+      check(`${mode}: each card ends within a line or two of the height it had`, move.tallest <= 40, `${move.frames} frames; ${move.course}`);
       // the room kept for what was taken away for the time of the calculation (finding, charts, legend) is given back
       const held = await page.evaluate(() => [...document.querySelectorAll('#angle-note, #angle-card .chart, #angle-card figcaption, #scan-card .chart, #scan-card figcaption')].filter((e) => e.style.minHeight).map((e) => `${e.id || e.tagName.toLowerCase()} ${e.style.minHeight}`));
       check(`${mode}: when it is finished nothing is held at a height any more`, held.length === 0, held.join(', '));
